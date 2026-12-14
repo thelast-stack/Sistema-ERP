@@ -111,6 +111,11 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
   });
 
   const [saving, setSaving] = useState(false);
+  const [deleteTargetClient, setDeleteTargetClient] = useState<ClientCustomer | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [togglingClientId, setTogglingClientId] = useState<string | null>(null);
+  const [creatingPlan, setCreatingPlan] = useState(false);
+  const [payingInstallmentKey, setPayingInstallmentKey] = useState<string | null>(null);
 
   const refreshClients = () => {
     setClients(clientService.getAll());
@@ -118,8 +123,14 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
 
   useEffect(() => {
     refreshClients();
-    const unsub = clientAccountService.subscribe(() => setPlansTick((t) => t + 1));
-    return unsub;
+    const unsubClients = clientService.subscribe(() => {
+      setClients(clientService.getAll());
+    });
+    const unsubAccounts = clientAccountService.subscribe(() => setPlansTick((t) => t + 1));
+    return () => {
+      unsubClients();
+      unsubAccounts();
+    };
   }, []);
 
   // Filtered clients
@@ -193,8 +204,17 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
 
   const handleSaveClient = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.name.trim() || !formData.taxId.trim()) {
-      showToast('Por favor preencha o Nome da Empresa e o NIF.');
+    if (!formData.name.trim() || !formData.taxId.trim() || !formData.code.trim()) {
+      showToast('Por favor preencha o Código Interno, Nome da Empresa e o NIF.');
+      return;
+    }
+    if (!formData.contactPerson.trim() || !formData.phone.trim()) {
+      showToast('Indique a Pessoa de Contacto e o Telefone Principal do cliente.');
+      return;
+    }
+    const creditLimit = Number(formData.creditLimitAoa);
+    if (!Number.isFinite(creditLimit) || creditLimit < 0) {
+      showToast('O limite de crédito deve ser um valor numérico não negativo.');
       return;
     }
 
@@ -203,6 +223,7 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
       if (editingClient) {
         // Atualizar cliente existente
         await clientService.updateClient(editingClient.id, {
+          code: formData.code.trim().toUpperCase(),
           name: formData.name,
           tradeName: formData.tradeName,
           taxId: formData.taxId,
@@ -251,6 +272,8 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
   };
 
   const handleToggleStatus = async (client: ClientCustomer) => {
+    if (togglingClientId) return;
+    setTogglingClientId(client.id);
     try {
       const updated = await clientService.toggleStatus(client.id);
       refreshClients();
@@ -259,14 +282,23 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
       );
     } catch (err: any) {
       showToast(`Erro ao alterar estado: ${err.message}`);
+    } finally {
+      setTogglingClientId(null);
     }
   };
 
-  const handleDeleteClient = async (client: ClientCustomer) => {
-    if (confirm(`Tem a certeza que pretende remover o registo de "${client.name}"?`)) {
-      await clientService.deleteClient(client.id);
+  const handleConfirmDeleteClient = async () => {
+    if (!deleteTargetClient) return;
+    setDeleting(true);
+    try {
+      await clientService.deleteClient(deleteTargetClient.id);
       refreshClients();
-      showToast(`Cliente "${client.name}" removido.`);
+      showToast(`Cliente "${deleteTargetClient.name}" removido.`);
+      setDeleteTargetClient(null);
+    } catch (err: any) {
+      showToast(`Erro ao remover cliente: ${err?.message || 'falha inesperada'}`);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -288,26 +320,52 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
 
   const handleCreatePaymentPlan = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!statementClient) return;
-    if (planForm.totalDebtAoa <= 0) {
-      showToast('Indique um valor de dívida superior a zero para parcelar.');
+    if (!statementClient || creatingPlan) return;
+    const totalDebt = Number(planForm.totalDebtAoa);
+    const installments = Number(planForm.installmentsCount);
+    if (!Number.isFinite(totalDebt) || totalDebt <= 0) {
+      showToast('Indique um valor de dívida válido e superior a zero para parcelar.');
       return;
     }
-    await clientAccountService.createPaymentPlan({
-      client: statementClient,
-      totalDebtAoa: Number(planForm.totalDebtAoa),
-      installmentsCount: Number(planForm.installmentsCount),
-      frequency: planForm.frequency,
-      startDate: planForm.startDate,
-      notes: planForm.notes,
-    });
-    showToast(`Plano de Pagamento em ${planForm.installmentsCount} prestações criado com sucesso.`);
+    if (!Number.isInteger(installments) || installments < 1 || installments > 24) {
+      showToast('O número de prestações deve estar entre 1 e 24.');
+      return;
+    }
+    if (!planForm.startDate) {
+      showToast('Indique a data da 1.ª prestação.');
+      return;
+    }
+    setCreatingPlan(true);
+    try {
+      await clientAccountService.createPaymentPlan({
+        client: statementClient,
+        totalDebtAoa: totalDebt,
+        installmentsCount: installments,
+        frequency: planForm.frequency,
+        startDate: planForm.startDate,
+        notes: planForm.notes,
+      });
+      showToast(`Plano de Pagamento em ${installments} prestações criado com sucesso.`);
+    } catch (err: any) {
+      showToast(`Erro ao criar plano de pagamento: ${err?.message || 'falha inesperada'}`);
+    } finally {
+      setCreatingPlan(false);
+    }
   };
 
   const handlePayInstallment = async (planId: string, installmentNumber: number) => {
-    const bankRef = `REC-PL-${Date.now().toString().slice(-5)}`;
-    await clientAccountService.markInstallmentPaid(planId, installmentNumber, bankRef);
-    showToast(`Prestação #${installmentNumber} liquidada (${bankRef}).`);
+    const key = `${planId}:${installmentNumber}`;
+    if (payingInstallmentKey) return;
+    setPayingInstallmentKey(key);
+    try {
+      const bankRef = `REC-PL-${Date.now().toString().slice(-5)}`;
+      await clientAccountService.markInstallmentPaid(planId, installmentNumber, bankRef);
+      showToast(`Prestação #${installmentNumber} liquidada (${bankRef}).`);
+    } catch (err: any) {
+      showToast(`Erro ao liquidar parcela: ${err?.message || 'falha inesperada'}`);
+    } finally {
+      setPayingInstallmentKey(null);
+    }
   };
 
   const activeStatement: ClientStatementEntry[] = statementClient
@@ -480,7 +538,9 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
                 <th className="p-3">Segmento</th>
                 <th className="p-3">Condições Comerciais</th>
                 <th className="p-3">Estado</th>
-                <th className="p-3 text-right">Ações</th>
+                <th className="p-3 text-right sticky right-0 z-10 bg-[#182430] border-l border-[#26333F]">
+                  Ações
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#26333F] bg-[#111827]">
@@ -498,6 +558,8 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
                   return (
                     <tr
                       key={client.id}
+                      onDoubleClick={() => handleOpenEdit(client)}
+                      title="Duplo clique para editar cliente"
                       className="hover:bg-[#182430]/70 transition-colors group"
                     >
                       <td className="p-3 font-bold text-sky-400 whitespace-nowrap">
@@ -578,9 +640,11 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
 
                       <td className="p-3 whitespace-nowrap">
                         <button
+                          type="button"
+                          disabled={togglingClientId === client.id}
                           onClick={() => handleToggleStatus(client)}
                           title="Clique para alternar estado"
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-bold font-sans transition cursor-pointer ${
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-bold font-sans transition disabled:opacity-50 cursor-pointer ${
                             client.status === 'ativo'
                               ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/30'
                               : 'bg-red-500/20 text-red-400 border border-red-500/30 hover:bg-red-500/30'
@@ -600,9 +664,10 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
                         </button>
                       </td>
 
-                      <td className="p-3 text-right whitespace-nowrap">
+                      <td className="p-3 text-right whitespace-nowrap sticky right-0 z-10 bg-[#111827] group-hover:bg-[#182430] border-l border-[#26333F]">
                         <div className="flex items-center justify-end gap-1.5">
                           <button
+                            type="button"
                             onClick={() => handleOpenStatement(client, 'extrato')}
                             title="Consultar Extrato de Conta Corrente, Dívida e Planos de Pagamento"
                             className="px-2.5 py-1 rounded bg-emerald-500/15 border border-emerald-500/30 hover:bg-emerald-500/25 text-emerald-300 text-[11px] font-sans font-bold transition cursor-pointer flex items-center gap-1"
@@ -614,6 +679,7 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
                           {/* Botão de Cotação Rápida */}
                           {onSelectClientForQuote && !isBlocked && (
                             <button
+                              type="button"
                               onClick={() => onSelectClientForQuote(client)}
                               title="Criar nova cotação para este cliente"
                               className="px-2.5 py-1 rounded bg-[#5B8FBF]/20 border border-[#5B8FBF]/40 hover:bg-[#5B8FBF]/30 text-[#5B8FBF] text-[11px] font-sans font-bold transition cursor-pointer flex items-center gap-1"
@@ -625,16 +691,19 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
 
                           {/* Botão de Editar */}
                           <button
+                            type="button"
                             onClick={() => handleOpenEdit(client)}
                             title="Editar informações do cliente"
-                            className="p-1.5 rounded bg-[#182430] hover:bg-[#26333F] border border-[#26333F] text-slate-300 hover:text-white transition cursor-pointer"
+                            className="px-2.5 py-1 rounded bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-300 hover:text-white text-[11px] font-sans font-bold transition cursor-pointer flex items-center gap-1"
                           >
-                            <Edit2 className="h-3.5 w-3.5" />
+                            <Edit2 className="h-3 w-3" />
+                            <span>Editar</span>
                           </button>
 
                           {/* Botão de Eliminar */}
                           <button
-                            onClick={() => handleDeleteClient(client)}
+                            type="button"
+                            onClick={() => setDeleteTargetClient(client)}
                             title="Remover cliente"
                             className="p-1.5 rounded bg-red-950/20 hover:bg-red-900/40 border border-red-800/40 text-red-400 hover:text-red-300 transition cursor-pointer"
                           >
@@ -848,10 +917,11 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
                     </label>
                     <input
                       type="number"
+                      min={0}
                       step="500000"
                       value={formData.creditLimitAoa}
                       onChange={(e) =>
-                        setFormData({ ...formData, creditLimitAoa: Number(e.target.value) })
+                        setFormData({ ...formData, creditLimitAoa: Math.max(0, Number(e.target.value)) })
                       }
                       className="w-full rounded-lg border border-[#26333F] bg-[#0B1119] px-3 py-2 text-emerald-400 font-mono font-bold focus:border-[#5B8FBF] focus:outline-none"
                     />
@@ -924,7 +994,7 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
                 <button
                   type="submit"
                   disabled={saving}
-                  className="rounded-xl bg-gradient-to-r from-[#5B8FBF] to-[#4A7CA9] hover:from-[#4A7CA9] hover:to-[#396B98] px-6 py-2.5 text-white font-bold transition shadow-lg shadow-blue-900/40 cursor-pointer"
+                  className="rounded-xl bg-gradient-to-r from-[#5B8FBF] to-[#4A7CA9] hover:from-[#4A7CA9] hover:to-[#396B98] px-6 py-2.5 text-white font-bold transition shadow-lg shadow-blue-900/40 disabled:opacity-50 cursor-pointer"
                 >
                   {saving
                     ? 'A guardar no sistema...'
@@ -1283,11 +1353,16 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
                     <label className="text-slate-400 block mb-1">Valor a Parcelar (Kz)</label>
                     <input
                       type="number"
+                      min={1}
                       step="10000"
                       value={planForm.totalDebtAoa}
-                      onChange={(e) =>
-                        setPlanForm({ ...planForm, totalDebtAoa: Number(e.target.value) })
-                      }
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        setPlanForm({
+                          ...planForm,
+                          totalDebtAoa: Number.isFinite(val) ? Math.max(0, val) : 0,
+                        });
+                      }}
                       className="w-full rounded border border-[#26333F] bg-[#0B1119] px-3 py-2 text-emerald-300 font-mono font-bold"
                       required
                     />
@@ -1350,9 +1425,10 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
 
                   <button
                     type="submit"
-                    className="w-full rounded-lg bg-[#5B8FBF] hover:bg-[#4A7CA9] py-2 font-bold text-white cursor-pointer"
+                    disabled={creatingPlan}
+                    className="w-full rounded-lg bg-[#5B8FBF] hover:bg-[#4A7CA9] py-2 font-bold text-white disabled:opacity-50 cursor-pointer"
                   >
-                    Gerar Cronograma de Prestações
+                    {creatingPlan ? 'A gerar cronograma...' : 'Gerar Cronograma de Prestações'}
                   </button>
                 </form>
 
@@ -1405,10 +1481,13 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
                                 ) : (
                                   <button
                                     type="button"
+                                    disabled={payingInstallmentKey === `${plan.id}:${inst.number}`}
                                     onClick={() => handlePayInstallment(plan.id, inst.number)}
-                                    className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10.5px] font-sans font-bold cursor-pointer"
+                                    className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10.5px] font-sans font-bold disabled:opacity-50 cursor-pointer"
                                   >
-                                    Liquidar Parcela
+                                    {payingInstallmentKey === `${plan.id}:${inst.number}`
+                                      ? 'A liquidar...'
+                                      : 'Liquidar Parcela'}
                                   </button>
                                 )}
                               </div>
@@ -1421,6 +1500,45 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      )}
+      {/* MODAL DE CONFIRMAÇÃO DE REMOÇÃO DE CLIENTE */}
+      {deleteTargetClient && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md rounded-2xl border border-rose-500/40 bg-[#111827] p-6 shadow-2xl space-y-4 font-sans">
+            <div className="flex items-start gap-3">
+              <div className="rounded-xl bg-rose-500/15 p-2.5 text-rose-400 border border-rose-500/30">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-white">Remover Cliente?</h3>
+                <p className="text-xs text-slate-300 mt-1">
+                  Tem a certeza que pretende remover o registo de{' '}
+                  <strong className="text-white">{deleteTargetClient.name}</strong> (
+                  <span className="font-mono">{deleteTargetClient.code}</span>)? Esta acção não
+                  pode ser revertida.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-[#26333F]">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setDeleteTargetClient(null)}
+                className="rounded-lg border border-[#26333F] bg-[#182430] px-4 py-2 text-xs font-bold text-slate-300 hover:text-white cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={handleConfirmDeleteClient}
+                className="rounded-lg bg-rose-600 hover:bg-rose-500 px-4 py-2 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
+              >
+                {deleting ? 'A remover...' : 'Confirmar Remoção'}
+              </button>
+            </div>
           </div>
         </div>
       )}

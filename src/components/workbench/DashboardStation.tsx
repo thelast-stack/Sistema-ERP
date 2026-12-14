@@ -58,6 +58,7 @@ export const DashboardStation: React.FC<DashboardStationProps> = ({
   fuelRecords,
   incidents,
   onNavigateModule,
+  showToast,
 }) => {
   const [tick, setTick] = useState(0);
   const [payrolls, setPayrolls] = useState<DriverPayrollRecord[]>([]);
@@ -68,7 +69,10 @@ export const DashboardStation: React.FC<DashboardStationProps> = ({
       .then((list) => {
         if (mounted) setPayrolls(list);
       })
-      .catch(() => {});
+      .catch((err: any) => {
+        console.error('Erro ao carregar folhas salariais no Dashboard:', err);
+        showToast?.(`Aviso: falha ao carregar folhas salariais (${err?.message || 'erro de rede'}).`);
+      });
 
     const bump = () => setTick((t) => t + 1);
     const unsubs = [
@@ -85,10 +89,12 @@ export const DashboardStation: React.FC<DashboardStationProps> = ({
       unsubs.forEach((u) => {
         try {
           u();
-        } catch {}
+        } catch (err) {
+          console.warn('Erro ao cancelar subscrição no DashboardStation:', err);
+        }
       });
     };
-  }, []);
+  }, [showToast]);
 
   // Consolidação financeira dinâmica 100% real (A.1 + B.1 + B.3)
   const finance = useMemo(

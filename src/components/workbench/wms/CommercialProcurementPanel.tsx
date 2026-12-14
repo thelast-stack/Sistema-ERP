@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   CreditCard,
   FileText,
   Filter,
-  LogIn,
   PackageCheck,
   RefreshCw,
   Search,
@@ -15,7 +15,7 @@ import {
   XCircle,
   ClipboardCheck,
 } from 'lucide-react';
-import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup, type User } from 'firebase/auth';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import { auth } from '../../../services/firebase';
 import {
   wmsApiClient,
@@ -88,6 +88,8 @@ export const CommercialProcurementPanel: React.FC<{
   const [rejectReason, setRejectReason] = useState('');
 
   const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [financialWarning, setFinancialWarning] = useState<string | null>(null);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (u) => setUser(u));
@@ -95,8 +97,8 @@ export const CommercialProcurementPanel: React.FC<{
   }, []);
 
   const loadAll = async () => {
-    if (!auth.currentUser) return;
     setLoading(true);
+    setLoadError(null);
     try {
       const [procSnap, foundSnap] = await Promise.all([
         wmsApiClient.getPurchaseRequests(),
@@ -105,18 +107,23 @@ export const CommercialProcurementPanel: React.FC<{
       setRequests(procSnap.requests);
       if (!foundation) setFoundation(foundSnap);
     } catch (err: any) {
-      showToast(err?.message || 'Erro ao carregar pedidos de compra.');
+      const msg = err?.message || 'Erro ao carregar pedidos de compra.';
+      setLoadError(msg);
+      showToast(msg);
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (!user) return;
     loadAll();
+    const timer = window.setInterval(loadAll, 15000);
     const onUpdated = () => loadAll();
     window.addEventListener('nexxus:procurement-updated', onUpdated);
-    return () => window.removeEventListener('nexxus:procurement-updated', onUpdated);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('nexxus:procurement-updated', onUpdated);
+    };
   }, [user]);
 
   const metrics = useMemo(() => {
@@ -222,6 +229,7 @@ export const CommercialProcurementPanel: React.FC<{
     }
 
     setBusy(true);
+    setFinancialWarning(null);
     try {
       const supObj = foundation?.suppliers.find((s) => String(s.id) === paySupplierId);
       const finalSupName = paySupplierName.trim() || supObj?.name || 'Fornecedor Credenciado';
@@ -239,6 +247,7 @@ export const CommercialProcurementPanel: React.FC<{
       });
 
       // Espelhar automaticamente no módulo financeiro (Contas a Pagar / Liquidação Real)
+      let financeSyncIssue: string | null = null;
       try {
         const sourceModule =
           payTarget.department === 'OFICINA'
@@ -270,12 +279,18 @@ export const CommercialProcurementPanel: React.FC<{
             registeredBy: user?.displayName || 'Departamento Comercial',
           });
         }
-      } catch (finErr) {
-        console.debug('Sync supplierPayables notice:', finErr);
+      } catch (finErr: any) {
+        financeSyncIssue =
+          finErr?.message ||
+          'Pagamento aprovado no WMS, mas ocorreu uma falha ao sincronizar Contas a Pagar.';
+        console.error('Sync supplierPayables error:', finErr);
+        setFinancialWarning(`${payTarget.prNumber} (${invoiceNumber.trim()}): ${financeSyncIssue}`);
       }
 
       showToast(
-        `Pagamento liquidado (${invoiceNumber.trim()}) e Ordem ${res.receipt.receiptNumber} enviada ao Armazém!`
+        financeSyncIssue
+          ? `Pagamento liquidado (${invoiceNumber.trim()}) e enviado ao Armazém, com aviso financeiro: ${financeSyncIssue}`
+          : `Pagamento liquidado (${invoiceNumber.trim()}) e Ordem ${res.receipt.receiptNumber} enviada ao Armazém!`
       );
       setPayTarget(null);
       await loadAll();
@@ -306,26 +321,7 @@ export const CommercialProcurementPanel: React.FC<{
     }
   };
 
-  if (!user) {
-    return (
-      <div className="rounded-2xl border border-[#26333F] bg-[#131C24] p-10 text-center space-y-3">
-        <ShoppingBag className="mx-auto h-10 w-10 text-cyan-400" />
-        <h3 className="text-lg font-bold text-white">
-          Central Comercial de Compras &amp; Requisições
-        </h3>
-        <p className="mx-auto max-w-md text-xs text-slate-400">
-          Inicie sessão com a sua conta Google para receber pedidos da Oficina, Frota, RH, Operações e Armazém, processar pagamentos com Factura e despachar ordens de entrada para o Armazém.
-        </p>
-        <button
-          type="button"
-          onClick={() => signInWithPopup(auth, new GoogleAuthProvider()).catch(() => {})}
-          className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 px-5 py-2.5 text-xs font-bold text-slate-950 cursor-pointer"
-        >
-          <LogIn className="h-4 w-4" /> Entrar com Conta Google
-        </button>
-      </div>
-    );
-  }
+
 
   return (
     <div className="space-y-5">
@@ -417,6 +413,40 @@ export const CommercialProcurementPanel: React.FC<{
           </div>
         </div>
       </div>
+
+      {loadError && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+            <span>{loadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={loadAll}
+            className="rounded-md bg-rose-500/20 px-2.5 py-1 font-bold text-rose-100 hover:bg-rose-500/30 cursor-pointer"
+          >
+            Tentar Novamente
+          </button>
+        </div>
+      )}
+
+      {financialWarning && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+            <span>
+              <strong>Atenção Financeira (Contas a Pagar):</strong> {financialWarning}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFinancialWarning(null)}
+            className="rounded-md px-2 py-1 text-amber-300 hover:bg-amber-500/20 cursor-pointer"
+          >
+            Dispensar
+          </button>
+        </div>
+      )}
 
       {/* Cartões de Pedidos com Acompanhamento Visual */}
       <div className="space-y-4">

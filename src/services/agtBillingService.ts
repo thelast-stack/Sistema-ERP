@@ -797,14 +797,18 @@ class AgtBillingService {
       child.parentInvoiceId = parentInvoice.id;
       try {
         await setDoc(doc(dbFirestore, 'agtInvoices', child.id), JSON.parse(JSON.stringify(child)), { merge: true });
-      } catch {}
+      } catch (err) {
+        console.warn(`Aviso ao actualizar fatura filha ${child.id} no Firestore:`, err);
+      }
     }
 
     this.saveToStorage();
     this.notify();
     try {
       await setDoc(doc(dbFirestore, 'agtInvoices', parentInvoice.id), JSON.parse(JSON.stringify(parentInvoice)), { merge: true });
-    } catch {}
+    } catch (err) {
+      console.warn(`Aviso ao actualizar fatura consolidada ${parentInvoice.id} no Firestore:`, err);
+    }
 
     return parentInvoice;
   }
@@ -853,12 +857,16 @@ class AgtBillingService {
             await db.saveInvoice(leg);
           }
         }
-      } catch {}
+      } catch (err) {
+        console.warn('Aviso ao sincronizar faturas legadas após liquidação AGT:', err);
+      }
     }
 
     try {
       await setDoc(doc(dbFirestore, 'agtInvoices', inv.id), JSON.parse(JSON.stringify(inv)), { merge: true });
-    } catch {}
+    } catch (err) {
+      console.warn(`Aviso ao sincronizar pagamento da fatura ${inv.id} no Firestore:`, err);
+    }
 
     return { invoice: inv, unlockedSubcontractors };
   }

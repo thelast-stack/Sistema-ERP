@@ -317,8 +317,9 @@ export const OperationalWorkbench: React.FC<OperationalWorkbenchProps> = ({
       setFuelRecords(fue);
       setChecklists(chk);
       setIncidents(inc);
-    } catch (e) {
+    } catch (e: any) {
       console.error('Failed to load DB state:', e);
+      showToast(`Erro ao sincronizar base de dados: ${e?.message || 'falha inesperada'}`);
     } finally {
       setLoading(false);
     }

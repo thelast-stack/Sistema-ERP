@@ -190,8 +190,12 @@ export class BillingService {
     try {
       localStorage.setItem(STORAGE_PRICING_KEY, JSON.stringify(this.pricingConfig));
       const ref = doc(dbFirestore, 'system_config', 'pricing_matrix');
-      setDoc(ref, this.pricingConfig, { merge: true }).catch(() => {});
-    } catch {}
+      setDoc(ref, this.pricingConfig, { merge: true }).catch((err) => {
+        console.warn('Aviso ao sincronizar matriz de preços com Firestore:', err);
+      });
+    } catch (err) {
+      console.warn('Aviso ao guardar matriz de preços no localStorage:', err);
+    }
 
     this.notify();
     return { updated: this.getPricingConfig(), changes };
@@ -234,8 +238,12 @@ export class BillingService {
     try {
       localStorage.setItem(STORAGE_MODALITIES_KEY, JSON.stringify(this.modalitiesConfig));
       const ref = doc(dbFirestore, 'system_config', 'operational_modalities');
-      setDoc(ref, this.modalitiesConfig, { merge: true }).catch(() => {});
-    } catch {}
+      setDoc(ref, this.modalitiesConfig, { merge: true }).catch((err) => {
+        console.warn('Aviso ao sincronizar modalidades operacionais com Firestore:', err);
+      });
+    } catch (err) {
+      console.warn('Aviso ao guardar modalidades operacionais no localStorage:', err);
+    }
 
     this.notify();
     return { updated: this.getModalitiesConfig(), changes };

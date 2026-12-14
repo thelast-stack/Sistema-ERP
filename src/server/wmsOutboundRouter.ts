@@ -26,7 +26,14 @@ import {
 import { getOrCreateUser } from '../db/users.ts';
 import { ensureWmsSeeded } from '../db/wmsSeed.ts';
 import type { AuthRequest } from '../middleware/auth.ts';
-import { toBaseUnit } from '../services/wms/uomConverter.ts';
+import {
+  roundWmsAmount,
+  roundWmsQty,
+  roundWmsVolume,
+  roundWmsWeight,
+  toBaseUnit,
+  WMS_QTY_EPSILON,
+} from '../services/wms/uomConverter.ts';
 import {
   validateProductInLocation,
   type CompatibilityRuleType,
@@ -285,7 +292,8 @@ async function reserveRequisitionLinesTx(
     .select()
     .from(wmsRequisitions)
     .where(eq(wmsRequisitions.id, requisitionId))
-    .limit(1);
+    .limit(1)
+    .for('update');
 
   if (!req) {
     throw new Error('Requisição não encontrada.');
@@ -297,24 +305,31 @@ async function reserveRequisitionLinesTx(
   const lines = await tx
     .select()
     .from(wmsRequisitionLines)
-    .where(eq(wmsRequisitionLines.requisitionId, req.id));
+    .where(eq(wmsRequisitionLines.requisitionId, req.id))
+    .orderBy(wmsRequisitionLines.id)
+    .for('update');
 
   const eligibleLines = lines.filter((l) => {
-    const remaining = Number((l.requestedQtyBase - l.reservedQtyBase - l.pickedQtyBase).toFixed(4));
-    return remaining > 1e-6 && (l.status === 'ABERTA' || l.status === 'RUPTURA_PARCIAL');
+    const remaining = roundWmsQty(l.requestedQtyBase - l.reservedQtyBase - l.pickedQtyBase);
+    return remaining > WMS_QTY_EPSILON && (l.status === 'ABERTA' || l.status === 'RUPTURA_PARCIAL');
   });
 
   if (eligibleLines.length === 0) {
     return { requisition: req, createdTasks: [], totalAllocatedBase: 0, totalShortageBase: 0 };
   }
 
-  const [products, locations, zones, lots, rawBalances] = await Promise.all([
+  const [products, locations, zones, lots] = await Promise.all([
     tx.select().from(wmsProducts),
     tx.select().from(wmsLocations),
     tx.select().from(wmsZones),
     tx.select().from(wmsLots),
-    tx.select().from(wmsInventoryBalances).where(eq(wmsInventoryBalances.stockStatus, 'DISPONIVEL')),
   ]);
+  const rawBalances = await tx
+    .select()
+    .from(wmsInventoryBalances)
+    .where(eq(wmsInventoryBalances.stockStatus, 'DISPONIVEL'))
+    .orderBy(wmsInventoryBalances.id)
+    .for('update');
 
   const prodMap = new Map(products.map((p) => [p.id, p]));
   const locMap = new Map(locations.map((l) => [l.id, l]));
@@ -332,13 +347,13 @@ async function reserveRequisitionLinesTx(
     const product = prodMap.get(line.productId);
     if (!product) continue;
 
-    const remainingToReserve = Number(
-      Math.max(0, line.requestedQtyBase - line.reservedQtyBase - line.pickedQtyBase).toFixed(4)
+    const remainingToReserve = roundWmsQty(
+      Math.max(0, line.requestedQtyBase - line.reservedQtyBase - line.pickedQtyBase)
     );
-    if (remainingToReserve <= 1e-6) continue;
+    if (remainingToReserve <= WMS_QTY_EPSILON) continue;
 
     const candidates: StockAllocationBalanceInput[] = liveBalances
-      .filter((b) => b.productId === product.id && b.physicalQty - b.reservedQty > 1e-6)
+      .filter((b) => b.productId === product.id && b.physicalQty - b.reservedQty > WMS_QTY_EPSILON)
       .map((b) => {
         const loc = locMap.get(b.locationId);
         const zone = loc ? zoneMap.get(loc.zoneId) : undefined;
@@ -349,7 +364,7 @@ async function reserveRequisitionLinesTx(
           locationId: b.locationId,
           lpnId: b.lpnId,
           lotId: b.lotId,
-          availableQty: Number(Math.max(0, b.physicalQty - b.reservedQty).toFixed(4)),
+          availableQty: roundWmsQty(Math.max(0, b.physicalQty - b.reservedQty)),
           stockStatus: b.stockStatus,
           expiryDate: lot?.expiryDate ?? null,
           receivedAtIso: b.updatedAt.toISOString(),
@@ -369,7 +384,7 @@ async function reserveRequisitionLinesTx(
     for (const alloc of plan.allocations) {
       const liveBal = liveBalances.find((b) => b.id === alloc.balanceId);
       if (!liveBal) continue;
-      liveBal.reservedQty = Number((liveBal.reservedQty + alloc.allocatedQtyBase).toFixed(4));
+      liveBal.reservedQty = roundWmsQty(liveBal.reservedQty + alloc.allocatedQtyBase);
 
       await tx
         .update(wmsInventoryBalances)
@@ -410,10 +425,10 @@ async function reserveRequisitionLinesTx(
       createdTasks.push(task);
     }
 
-    const newReserved = Number((line.reservedQtyBase + plan.totalAllocatedBase).toFixed(4));
+    const newReserved = roundWmsQty(line.reservedQtyBase + plan.totalAllocatedBase);
     const newShortage = plan.shortageQtyBase;
     const newLineStatus =
-      newShortage > 1e-6 ? 'RUPTURA_PARCIAL' : newReserved > 0 ? 'RESERVADA' : 'ABERTA';
+      newShortage > WMS_QTY_EPSILON ? 'RUPTURA_PARCIAL' : newReserved > 0 ? 'RESERVADA' : 'ABERTA';
 
     await tx
       .update(wmsRequisitionLines)
@@ -424,8 +439,8 @@ async function reserveRequisitionLinesTx(
       })
       .where(eq(wmsRequisitionLines.id, line.id));
 
-    totalAllocatedBase = Number((totalAllocatedBase + plan.totalAllocatedBase).toFixed(4));
-    totalShortageBase = Number((totalShortageBase + newShortage).toFixed(4));
+    totalAllocatedBase = roundWmsQty(totalAllocatedBase + plan.totalAllocatedBase);
+    totalShortageBase = roundWmsQty(totalShortageBase + newShortage);
 
     if (plan.totalAllocatedBase > 0) {
       await tx.insert(wmsDomainEvents).values({
@@ -446,7 +461,7 @@ async function reserveRequisitionLinesTx(
       });
     }
 
-    if (newShortage > 1e-6) {
+    if (newShortage > WMS_QTY_EPSILON) {
       await tx.insert(wmsDomainEvents).values({
         eventType: 'STOCK_SHORTAGE_DETECTED',
         aggregateType: 'REQUISITION',
@@ -636,7 +651,7 @@ wmsOutboundRouter.post('/requisitions', async (req: AuthRequest, res: Response) 
           productId: product.id,
           uomCode: targetUom,
           requestedQtyInUom: qty,
-          requestedQtyBase: Number(baseQty.toFixed(4)),
+          requestedQtyBase: roundWmsQty(baseQty),
           unitCostAoa: product.averageUnitCostAoa,
         });
       }
@@ -664,7 +679,7 @@ wmsOutboundRouter.post('/requisitions', async (req: AuthRequest, res: Response) 
           recipientName: String(recipientName || '').trim(),
           warehouseId: warehouse.id,
           status: 'ABERTA',
-          totalCostAoa: Number(totalCostAoa.toFixed(2)),
+          totalCostAoa: roundWmsAmount(totalCostAoa),
           notes: String(notes || '').trim(),
         })
         .returning();
@@ -758,7 +773,9 @@ wmsOutboundRouter.post('/waves', async (req: AuthRequest, res: Response) => {
       : 'CLUSTER';
 
     const cleanReqIds = Array.isArray(requisitionIds)
-      ? Array.from(new Set(requisitionIds.map(Number).filter((n) => Number.isInteger(n) && n > 0)))
+      ? Array.from(new Set(requisitionIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))).sort(
+          (a, b) => a - b
+        )
       : [];
 
     if (cleanReqIds.length === 0) {
@@ -781,7 +798,9 @@ wmsOutboundRouter.post('/waves', async (req: AuthRequest, res: Response) => {
             eq(wmsPickingTasks.status, 'PENDENTE'),
             isNull(wmsPickingTasks.waveId)
           )
-        );
+        )
+        .orderBy(wmsPickingTasks.id)
+        .for('update');
 
       if (pendingTasks.length === 0) {
         throw new Error(
@@ -889,7 +908,8 @@ wmsOutboundRouter.post('/picking/:taskId/complete', async (req: AuthRequest, res
         .select()
         .from(wmsPickingTasks)
         .where(eq(wmsPickingTasks.id, taskId))
-        .limit(1);
+        .limit(1)
+        .for('update');
 
       if (!task) throw new Error('Tarefa de picking não encontrada.');
       if (task.status === 'CONCLUIDA' || task.status === 'RUPTURA' || task.status === 'CANCELADA') {
@@ -900,7 +920,8 @@ wmsOutboundRouter.post('/picking/:taskId/complete', async (req: AuthRequest, res
         .select()
         .from(wmsLocations)
         .where(eq(wmsLocations.id, task.locationId))
-        .limit(1);
+        .limit(1)
+        .for('update');
 
       if (!location) throw new Error('Localização de picking não encontrada.');
 
@@ -916,20 +937,21 @@ wmsOutboundRouter.post('/picking/:taskId/complete', async (req: AuthRequest, res
           ? task.qtyToPickBase
           : Number(pickedQtyBase);
 
-      if (Number.isNaN(parsedPicked) || parsedPicked < 0 || parsedPicked > task.qtyToPickBase + 1e-6) {
+      if (Number.isNaN(parsedPicked) || parsedPicked < 0 || parsedPicked > task.qtyToPickBase + WMS_QTY_EPSILON) {
         throw new Error(
           `Quantidade separada inválida. Deve estar entre 0 e ${task.qtyToPickBase} ${task.uomCode}.`
         );
       }
 
-      const actualPicked = Number(Math.min(parsedPicked, task.qtyToPickBase).toFixed(4));
-      const shortage = Number(Math.max(0, task.qtyToPickBase - actualPicked).toFixed(4));
+      const actualPicked = roundWmsQty(Math.min(parsedPicked, task.qtyToPickBase));
+      const shortage = roundWmsQty(Math.max(0, task.qtyToPickBase - actualPicked));
 
       const [balance] = await tx
         .select()
         .from(wmsInventoryBalances)
         .where(eq(wmsInventoryBalances.id, task.balanceId))
-        .limit(1);
+        .limit(1)
+        .for('update');
 
       const [product] = await tx
         .select()
@@ -941,17 +963,16 @@ wmsOutboundRouter.post('/picking/:taskId/complete', async (req: AuthRequest, res
         .select()
         .from(wmsRequisitions)
         .where(eq(wmsRequisitions.id, task.requisitionId))
-        .limit(1);
+        .limit(1)
+        .for('update');
 
       if (!balance || !product || !requisition) {
         throw new Error('Registos de saldo, artigo ou requisição inconsistentes.');
       }
 
       const beforeQty = balance.physicalQty;
-      const newPhysicalQty = Number(Math.max(0, balance.physicalQty - actualPicked).toFixed(4));
-      const newReservedQty = Number(
-        Math.max(0, balance.reservedQty - task.qtyToPickBase).toFixed(4)
-      );
+      const newPhysicalQty = roundWmsQty(Math.max(0, balance.physicalQty - actualPicked));
+      const newReservedQty = roundWmsQty(Math.max(0, balance.reservedQty - task.qtyToPickBase));
 
       await tx
         .update(wmsInventoryBalances)
@@ -969,9 +990,9 @@ wmsOutboundRouter.post('/picking/:taskId/complete', async (req: AuthRequest, res
         await tx
           .update(wmsLocations)
           .set({
-            currentWeightKg: Number(Math.max(0, location.currentWeightKg - deltaWeight).toFixed(4)),
-            currentVolumeM3: Number(Math.max(0, location.currentVolumeM3 - deltaVolume).toFixed(5)),
-            currentUnits: Number(Math.max(0, location.currentUnits - actualPicked).toFixed(4)),
+            currentWeightKg: roundWmsWeight(Math.max(0, location.currentWeightKg - deltaWeight)),
+            currentVolumeM3: roundWmsVolume(Math.max(0, location.currentVolumeM3 - deltaVolume)),
+            currentUnits: roundWmsQty(Math.max(0, location.currentUnits - actualPicked)),
           })
           .where(eq(wmsLocations.id, location.id));
 
@@ -994,8 +1015,8 @@ wmsOutboundRouter.post('/picking/:taskId/complete', async (req: AuthRequest, res
           uomCode: product.baseUom,
           qtyInUom: actualPicked,
           unitCostAoa: balance.unitCostAoa || product.averageUnitCostAoa,
-          totalCostAoa: Number(
-            (actualPicked * (balance.unitCostAoa || product.averageUnitCostAoa)).toFixed(2)
+          totalCostAoa: roundWmsAmount(
+            actualPicked * (balance.unitCostAoa || product.averageUnitCostAoa)
           ),
           stockStatus: balance.stockStatus,
           actorUid: actor.uid,
@@ -1012,7 +1033,7 @@ wmsOutboundRouter.post('/picking/:taskId/complete', async (req: AuthRequest, res
         .set({
           qtyPickedBase: actualPicked,
           shortageQtyBase: shortage,
-          status: shortage > 1e-6 ? 'RUPTURA' : 'CONCLUIDA',
+          status: shortage > WMS_QTY_EPSILON ? 'RUPTURA' : 'CONCLUIDA',
           pickedBy: actor.name,
           notes: notes ? String(notes).trim() : task.notes,
           completedAt: new Date(),
@@ -1025,7 +1046,8 @@ wmsOutboundRouter.post('/picking/:taskId/complete', async (req: AuthRequest, res
         .select()
         .from(wmsRequisitionLines)
         .where(eq(wmsRequisitionLines.id, task.requisitionLineId))
-        .limit(1);
+        .limit(1)
+        .for('update');
 
       if (reqLine) {
         const lineTasks = await tx
@@ -1036,8 +1058,8 @@ wmsOutboundRouter.post('/picking/:taskId/complete', async (req: AuthRequest, res
         const openLineTasks = lineTasks.filter(
           (t) => t.status === 'PENDENTE' || t.status === 'EM_CURSO'
         );
-        const newLinePicked = Number((reqLine.pickedQtyBase + actualPicked).toFixed(4));
-        const newLineShortage = Number((reqLine.shortageQtyBase + shortage).toFixed(4));
+        const newLinePicked = roundWmsQty(reqLine.pickedQtyBase + actualPicked);
+        const newLineShortage = roundWmsQty(reqLine.shortageQtyBase + shortage);
         const newLineStatus = openLineTasks.length === 0 ? 'SEPARADA' : 'EM_PICKING';
 
         await tx
@@ -1068,7 +1090,7 @@ wmsOutboundRouter.post('/picking/:taskId/complete', async (req: AuthRequest, res
 
       // Em caso de Short-Pick (ruptura física), dispara evento + Contagem Cíclica automática
       let triggeredCycleCount: typeof wmsCycleCounts.$inferSelect | null = null;
-      if (shortage > 1e-6) {
+      if (shortage > WMS_QTY_EPSILON) {
         await tx.insert(wmsDomainEvents).values({
           eventType: 'STOCK_SHORTAGE_DETECTED',
           aggregateType: 'PICKING_TASK',
@@ -1118,6 +1140,12 @@ wmsOutboundRouter.post('/picking/:taskId/complete', async (req: AuthRequest, res
 
       // Actualizar progresso da Onda de Picking
       if (task.waveId) {
+        await tx
+          .select()
+          .from(wmsPickingWaves)
+          .where(eq(wmsPickingWaves.id, task.waveId))
+          .limit(1)
+          .for('update');
         const waveTasks = await tx
           .select()
           .from(wmsPickingTasks)
@@ -1180,7 +1208,7 @@ wmsOutboundRouter.post('/picking/:taskId/complete', async (req: AuthRequest, res
               packagingType:
                 requisition.reqType === 'OFICINA_OT' ? 'CAIXA_TECNICA_OFICINA' : 'CAIXA_PADRAO',
               volumesCount: 1,
-              totalWeightKg: Number(totalWeightKg.toFixed(3)),
+              totalWeightKg: roundWmsWeight(totalWeightKg),
               costCenterId: requisition.costCenterId,
               department: requisition.department,
               workOrderId: requisition.workOrderId,
@@ -1233,7 +1261,8 @@ wmsOutboundRouter.post('/deliveries/:id/pack', async (req: AuthRequest, res: Res
         .select()
         .from(wmsDeliveries)
         .where(eq(wmsDeliveries.id, deliveryId))
-        .limit(1);
+        .limit(1)
+        .for('update');
 
       if (!delivery) throw new Error('Guia de entrega/expedição não encontrada.');
       if (delivery.status === 'ENTREGUE') {
@@ -1323,7 +1352,8 @@ wmsOutboundRouter.post('/deliveries/:id/confirm', async (req: AuthRequest, res: 
         .select()
         .from(wmsDeliveries)
         .where(eq(wmsDeliveries.id, deliveryId))
-        .limit(1);
+        .limit(1)
+        .for('update');
 
       if (!delivery) throw new Error('Guia de entrega não encontrada.');
       if (delivery.status === 'ENTREGUE') {
@@ -1334,7 +1364,8 @@ wmsOutboundRouter.post('/deliveries/:id/confirm', async (req: AuthRequest, res: 
         .select()
         .from(wmsRequisitions)
         .where(eq(wmsRequisitions.id, delivery.requisitionId))
-        .limit(1);
+        .limit(1)
+        .for('update');
 
       if (!requisition) throw new Error('Requisição associada não encontrada.');
 
@@ -1392,7 +1423,7 @@ wmsOutboundRouter.post('/deliveries/:id/confirm', async (req: AuthRequest, res: 
           uomCode: line.uomCode,
           qtyInUom: line.pickedQtyBase,
           unitCostAoa: line.unitCostAoa,
-          totalCostAoa: Number((line.pickedQtyBase * line.unitCostAoa).toFixed(2)),
+          totalCostAoa: roundWmsAmount(line.pickedQtyBase * line.unitCostAoa),
           stockStatus: 'EXPEDIDO',
           actorUid: actor.uid,
           actorName: actor.name,
@@ -1491,16 +1522,23 @@ wmsOutboundRouter.post('/returns', async (req: AuthRequest, res: Response) => {
       const [warehouse] = await tx.select().from(wmsWarehouses).limit(1);
       if (!warehouse) throw new Error('Armazém principal não encontrado.');
 
-      const [uoms, zones, locations, compatClasses, compatRules, allProducts, allBalances] =
-        await Promise.all([
-          tx.select().from(wmsProductUoms).where(eq(wmsProductUoms.productId, product.id)),
-          tx.select().from(wmsZones),
-          tx.select().from(wmsLocations),
-          tx.select().from(wmsCompatibilityClasses),
-          tx.select().from(wmsCompatibilityRules),
-          tx.select().from(wmsProducts),
-          tx.select().from(wmsInventoryBalances),
-        ]);
+      const [uoms, zones, compatClasses, compatRules, allProducts] = await Promise.all([
+        tx.select().from(wmsProductUoms).where(eq(wmsProductUoms.productId, product.id)),
+        tx.select().from(wmsZones),
+        tx.select().from(wmsCompatibilityClasses),
+        tx.select().from(wmsCompatibilityRules),
+        tx.select().from(wmsProducts),
+      ]);
+      const locations = await tx
+        .select()
+        .from(wmsLocations)
+        .orderBy(wmsLocations.id)
+        .for('update');
+      const allBalances = await tx
+        .select()
+        .from(wmsInventoryBalances)
+        .orderBy(wmsInventoryBalances.id)
+        .for('update');
 
       const chosenUom = String(uomCode || product.baseUom).trim().toUpperCase();
       const qtyBase =
@@ -1623,7 +1661,7 @@ wmsOutboundRouter.post('/returns', async (req: AuthRequest, res: Response) => {
         );
 
         const beforeQty = existingBal?.physicalQty ?? 0;
-        const afterQty = Number((beforeQty + qtyBase).toFixed(4));
+        const afterQty = roundWmsQty(beforeQty + qtyBase);
 
         if (existingBal) {
           await tx
@@ -1648,13 +1686,13 @@ wmsOutboundRouter.post('/returns', async (req: AuthRequest, res: Response) => {
         await tx
           .update(wmsLocations)
           .set({
-            currentWeightKg: Number(
-              (resolvedLocation.currentWeightKg + qtyBase * product.unitWeightKg).toFixed(4)
+            currentWeightKg: roundWmsWeight(
+              resolvedLocation.currentWeightKg + qtyBase * product.unitWeightKg
             ),
-            currentVolumeM3: Number(
-              (resolvedLocation.currentVolumeM3 + qtyBase * product.volumeM3).toFixed(5)
+            currentVolumeM3: roundWmsVolume(
+              resolvedLocation.currentVolumeM3 + qtyBase * product.volumeM3
             ),
-            currentUnits: Number((resolvedLocation.currentUnits + qtyBase).toFixed(4)),
+            currentUnits: roundWmsQty(resolvedLocation.currentUnits + qtyBase),
           })
           .where(eq(wmsLocations.id, resolvedLocation.id));
 
@@ -1673,7 +1711,7 @@ wmsOutboundRouter.post('/returns', async (req: AuthRequest, res: Response) => {
           uomCode: chosenUom,
           qtyInUom: numQty,
           unitCostAoa: product.averageUnitCostAoa,
-          totalCostAoa: Number((qtyBase * product.averageUnitCostAoa).toFixed(2)),
+          totalCostAoa: roundWmsAmount(qtyBase * product.averageUnitCostAoa),
           stockStatus: targetStockStatus,
           actorUid: actor.uid,
           actorName: actor.name,
@@ -1695,7 +1733,7 @@ wmsOutboundRouter.post('/returns', async (req: AuthRequest, res: Response) => {
           uomCode: chosenUom,
           qtyInUom: numQty,
           unitCostAoa: product.averageUnitCostAoa,
-          totalCostAoa: Number((qtyBase * product.averageUnitCostAoa).toFixed(2)),
+          totalCostAoa: roundWmsAmount(qtyBase * product.averageUnitCostAoa),
           stockStatus: 'DANIFICADO',
           actorUid: actor.uid,
           actorName: actor.name,
@@ -1711,7 +1749,7 @@ wmsOutboundRouter.post('/returns', async (req: AuthRequest, res: Response) => {
           deliveryId: deliveryId ? Number(deliveryId) : null,
           productId: product.id,
           lotId: lotId ? Number(lotId) : null,
-          quantityBase: Number(qtyBase.toFixed(4)),
+          quantityBase: roundWmsQty(qtyBase),
           uomCode: chosenUom,
           reason: String(reason || 'SOBRA_OFICINA').trim().toUpperCase(),
           condition: String(condition || 'INTACTO').trim().toUpperCase(),

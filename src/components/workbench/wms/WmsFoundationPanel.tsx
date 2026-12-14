@@ -27,7 +27,7 @@ import {
   Tag,
   X,
 } from 'lucide-react';
-import { auth, signInWithGoogle, logOutFirebase } from '../../../lib/firebase';
+import { auth, signInWithGoogle, logOutFirebase, getActiveWmsActorLabel } from '../../../lib/firebase';
 import {
   wmsApiClient,
   type WmsFoundationSnapshot,
@@ -186,6 +186,7 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
     Array<{ productId: number; qty: string; uomCode: string }>
   >([{ productId: 0, qty: '1', uomCode: 'UN' }]);
   const [lpnSubmitError, setLpnSubmitError] = useState<string | null>(null);
+  const [submittingAction, setSubmittingAction] = useState<string | null>(null);
 
   // Formulário Novo Centro de Custo
   const [newCc, setNewCc] = useState({
@@ -205,7 +206,6 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
   }, []);
 
   const loadFoundation = useCallback(async () => {
-    if (!auth.currentUser) return;
     setLoading(true);
     setErrorMsg(null);
     try {
@@ -257,12 +257,10 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
   }, []);
 
   useEffect(() => {
-    if (fbUser) {
+    if (authReady) {
       loadFoundation();
-    } else {
-      setSnapshot(null);
     }
-  }, [fbUser, loadFoundation]);
+  }, [authReady, fbUser, loadFoundation]);
 
   const handleGoogleSignIn = async () => {
     setSigningIn(true);
@@ -340,12 +338,19 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
 
   // Handlers de acções reais
   const handleRunUomConvert = async () => {
-    if (!uomProdId) return;
+    if (!uomProdId || submittingAction === 'uom') return;
+    const qty = Number(uomQty);
+    if (!Number.isFinite(qty) || qty <= 0) {
+      setUomResult(null);
+      setUomError('Indique uma quantidade válida superior a zero para conversão.');
+      return;
+    }
     setUomError(null);
+    setSubmittingAction('uom');
     try {
       const res = await wmsApiClient.convertUom({
         productId: uomProdId,
-        qty: Number(uomQty),
+        qty,
         fromUom: uomFrom,
         toUom: uomTo,
       });
@@ -353,18 +358,26 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
     } catch (err: any) {
       setUomResult(null);
       setUomError(err?.message || 'Erro na conversão UOM.');
+    } finally {
+      setSubmittingAction(null);
     }
   };
 
   const handleValidateSegregation = async () => {
-    if (!valProdId || !valLocId) return;
+    if (valLoading || !valProdId || !valLocId) return;
+    const qty = Number(valQty);
+    if (!Number.isFinite(qty) || qty <= 0) {
+      setValResult(null);
+      setValError('A quantidade a validar deve ser superior a zero.');
+      return;
+    }
     setValLoading(true);
     setValError(null);
     try {
       const res = await wmsApiClient.validateCompatibility({
         productId: valProdId,
         locationId: valLocId,
-        qty: Number(valQty) || 1,
+        qty,
         uomCode: valUom || selectedValProduct?.baseUom || 'UN',
         stockStatus: valStatus,
       });
@@ -379,6 +392,8 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
 
   const handleSaveCompatibilityRule = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingAction === 'rule') return;
+    setSubmittingAction('rule');
     try {
       await wmsApiClient.upsertCompatibilityRule({
         classACode: ruleClassA,
@@ -391,14 +406,42 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
       await loadFoundation();
     } catch (err: any) {
       showToast(err?.message || 'Erro ao guardar regra.');
+    } finally {
+      setSubmittingAction(null);
     }
   };
 
   const handleCreateProduct = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingAction === 'product') return;
+    if (!newProd.sku.trim() || !newProd.name.trim()) {
+      showToast('Preencha o SKU e o nome completo do artigo.');
+      return;
+    }
+    const unitWeight = Number(newProd.unitWeightKg);
+    const volumeM3 = Number(newProd.volumeM3);
+    const avgCost = Number(newProd.averageUnitCostAoa);
+    const factor = Number(newProd.altUomFactor);
+    if (!Number.isFinite(unitWeight) || unitWeight <= 0) {
+      showToast('O peso unitário (kg) deve ser superior a zero.');
+      return;
+    }
+    if (!Number.isFinite(volumeM3) || volumeM3 < 0) {
+      showToast('O volume unitário (m³) não pode ser negativo.');
+      return;
+    }
+    if (!Number.isFinite(avgCost) || avgCost < 0) {
+      showToast('O custo médio unitário não pode ser negativo.');
+      return;
+    }
+    if (newProd.altUomCode.trim() && (!Number.isFinite(factor) || factor < 1)) {
+      showToast('O factor de conversão da UOM alternativa deve ser pelo menos 1.');
+      return;
+    }
+
+    setSubmittingAction('product');
     try {
       const uoms: Array<{ uomCode: string; uomName: string; factorToBase: number }> = [];
-      const factor = Number(newProd.altUomFactor);
       if (newProd.altUomCode.trim() && factor > 1 && newProd.altUomCode.toUpperCase() !== newProd.baseUom.toUpperCase()) {
         uoms.push({
           uomCode: newProd.altUomCode.trim().toUpperCase(),
@@ -407,14 +450,14 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
         });
       }
       await wmsApiClient.createProduct({
-        sku: newProd.sku,
-        name: newProd.name,
+        sku: newProd.sku.trim(),
+        name: newProd.name.trim(),
         categoryId: newProd.categoryId,
         subcategory: newProd.subcategory,
         brand: newProd.brand,
-        baseUom: newProd.baseUom,
-        unitWeightKg: Number(newProd.unitWeightKg),
-        volumeM3: Number(newProd.volumeM3),
+        baseUom: newProd.baseUom.trim() || 'UN',
+        unitWeightKg: unitWeight,
+        volumeM3,
         compatibilityClassCode: newProd.compatibilityClassCode,
         rotationPolicy: newProd.rotationPolicy,
         hazardous: newProd.hazardous,
@@ -423,9 +466,9 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
         humiditySensitive: newProd.humiditySensitive,
         requiresLot: newProd.requiresLot,
         tracksExpiry: newProd.tracksExpiry,
-        minShelfLifeDays: Number(newProd.minShelfLifeDays) || 0,
+        minShelfLifeDays: Math.max(0, Number(newProd.minShelfLifeDays) || 0),
         defaultCostCenterId: newProd.defaultCostCenterId || null,
-        averageUnitCostAoa: Number(newProd.averageUnitCostAoa) || 0,
+        averageUnitCostAoa: avgCost,
         uoms,
       });
       setShowNewProductModal(false);
@@ -434,11 +477,19 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
       await loadFoundation();
     } catch (err: any) {
       showToast(err?.message || 'Erro ao cadastrar artigo.');
+    } finally {
+      setSubmittingAction(null);
     }
   };
 
   const handleCreateCategory = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingAction === 'category') return;
+    if (!newCat.code.trim() || !newCat.name.trim()) {
+      showToast('Indique o código e o nome da categoria.');
+      return;
+    }
+    setSubmittingAction('category');
     try {
       await wmsApiClient.createCategory(newCat);
       setShowNewCategoryModal(false);
@@ -454,18 +505,32 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
       await loadFoundation();
     } catch (err: any) {
       showToast(err?.message || 'Erro ao criar categoria.');
+    } finally {
+      setSubmittingAction(null);
     }
   };
 
   const handleCreateLocation = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!snapshot?.warehouses[0]) return;
+    if (!snapshot?.warehouses[0] || submittingAction === 'location') return;
+    if (!newLoc.code.trim() || !newLoc.name.trim()) {
+      showToast('Preencha o código e a descrição da localização.');
+      return;
+    }
+    const maxWeight = Number(newLoc.maxWeightKg);
+    const maxVol = Number(newLoc.maxVolumeM3);
+    const maxUnits = Number(newLoc.maxUnits);
+    if (!Number.isFinite(maxWeight) || maxWeight <= 0 || !Number.isFinite(maxVol) || maxVol <= 0) {
+      showToast('Peso máximo (kg) e volume máximo (m³) devem ser superiores a zero.');
+      return;
+    }
+    setSubmittingAction('location');
     try {
       await wmsApiClient.createLocation({
         warehouseId: snapshot.warehouses[0].id,
         zoneId: newLoc.zoneId,
-        code: newLoc.code,
-        name: newLoc.name,
+        code: newLoc.code.trim(),
+        name: newLoc.name.trim(),
         structureType: newLoc.structureType,
         locationType: newLoc.locationType,
         aisle: newLoc.aisle,
@@ -473,12 +538,12 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
         module: newLoc.module,
         level: newLoc.level,
         position: newLoc.position,
-        maxWeightKg: Number(newLoc.maxWeightKg),
-        maxVolumeM3: Number(newLoc.maxVolumeM3),
-        maxUnits: Number(newLoc.maxUnits),
+        maxWeightKg: maxWeight,
+        maxVolumeM3: maxVol,
+        maxUnits: Number.isFinite(maxUnits) && maxUnits > 0 ? maxUnits : 500,
         compatibilityClassCode: newLoc.compatibilityClassCode || null,
         allowsMixedSku: newLoc.allowsMixedSku,
-        routeSequence: Number(newLoc.routeSequence) || 100,
+        routeSequence: Math.max(1, Number(newLoc.routeSequence) || 100),
       });
       setShowNewLocationModal(false);
       setNewLoc((prev) => ({ ...prev, code: '', name: '' }));
@@ -486,12 +551,27 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
       await loadFoundation();
     } catch (err: any) {
       showToast(err?.message || 'Erro ao criar localização.');
+    } finally {
+      setSubmittingAction(null);
     }
   };
 
   const handleCreateLpn = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingAction === 'lpn') return;
+    if (!newLpnLocId) {
+      setLpnSubmitError('Seleccione uma localização de destino para o LPN.');
+      return;
+    }
+    if (
+      newLpnLines.length === 0 ||
+      newLpnLines.some((ln) => !ln.productId || !Number.isFinite(Number(ln.qty)) || Number(ln.qty) <= 0)
+    ) {
+      setLpnSubmitError('Todas as linhas do LPN devem conter um artigo válido e quantidade superior a zero.');
+      return;
+    }
     setLpnSubmitError(null);
+    setSubmittingAction('lpn');
     try {
       await wmsApiClient.createLpn({
         lpnType: newLpnType,
@@ -508,13 +588,20 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
       await loadFoundation();
     } catch (err: any) {
       setLpnSubmitError(err?.message || 'Criação do LPN bloqueada pelas regras de compatibilidade.');
+    } finally {
+      setSubmittingAction(null);
     }
   };
 
   const handleMoveLpn = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!movingLpn || !moveTargetLocId) return;
+    if (!movingLpn || !moveTargetLocId || submittingAction === 'move-lpn') return;
+    if (!moveCheckDigit.trim()) {
+      setMoveError('Introduza o Check-Digit Poka-Yoke da posição de destino.');
+      return;
+    }
     setMoveError(null);
+    setSubmittingAction('move-lpn');
     try {
       await wmsApiClient.moveLpn(movingLpn.id, {
         targetLocationId: moveTargetLocId,
@@ -526,15 +613,23 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
       await loadFoundation();
     } catch (err: any) {
       setMoveError(err?.message || 'Movimentação bloqueada pelas regras WMS.');
+    } finally {
+      setSubmittingAction(null);
     }
   };
 
   const handleCreateCostCenter = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingAction === 'cost-center') return;
+    if (!newCc.code.trim() || !newCc.name.trim()) {
+      showToast('Preencha o código e a designação do Centro de Custo.');
+      return;
+    }
+    setSubmittingAction('cost-center');
     try {
       await wmsApiClient.createCostCenter({
-        code: newCc.code,
-        name: newCc.name,
+        code: newCc.code.trim(),
+        name: newCc.name.trim(),
         department: newCc.department,
         vehiclePlate: newCc.vehiclePlate || undefined,
         ownerName: newCc.ownerName || 'Gestão Departamental',
@@ -544,6 +639,8 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
       await loadFoundation();
     } catch (err: any) {
       showToast(err?.message || 'Erro ao criar centro de custo.');
+    } finally {
+      setSubmittingAction(null);
     }
   };
 
@@ -556,41 +653,41 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
     );
   }
 
-  if (!fbUser) {
+  if (!snapshot && loading) {
     return (
-      <div className="rounded-2xl border border-cyan-500/30 bg-[#101720] p-8 shadow-xl max-w-2xl mx-auto text-center space-y-5">
-        <div className="mx-auto w-14 h-14 rounded-2xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center">
-          <Lock className="h-7 w-7 text-cyan-400" />
-        </div>
-        <div className="space-y-2">
-          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase tracking-wider bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
-            Fundação WMS Multicategoria • Acesso Auditado
-          </span>
-          <h2 className="text-xl font-black text-white">
-            Activar Sessão Segura do Motor WMS
-          </h2>
-          <p className="text-xs text-slate-400 leading-relaxed max-w-lg mx-auto">
-            As operações de cadastro universal multicategoria, matriz de segregação física, conversões UOM,
-            gestão de LPNs e auditoria de movimentos exigem uma identidade autenticada para rastreabilidade
-            integral de cada transacção.
-          </p>
-        </div>
+      <div className="rounded-2xl border border-[#1E2A38] bg-[#101720] p-10 text-center text-xs text-slate-400">
+        A carregar Fundação WMS &amp; Catálogo Universal...
+      </div>
+    );
+  }
 
-        {errorMsg && (
-          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">
-            {errorMsg}
-          </div>
-        )}
-
-        <button
-          type="button"
-          onClick={handleGoogleSignIn}
-          disabled={signingIn}
-          className="inline-flex items-center gap-2.5 px-6 py-3 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs shadow-lg shadow-cyan-950 transition cursor-pointer disabled:opacity-50"
-        >
-          <ShieldCheck className="h-4 w-4 stroke-[2.5]" />
-          <span>{signingIn ? 'A autenticar...' : 'Iniciar Sessão com Conta Google'}</span>
-        </button>
+  if (!snapshot && errorMsg) {
+    return (
+      <div className="rounded-2xl border border-rose-500/30 bg-[#101720] p-8 shadow-xl max-w-2xl mx-auto text-center space-y-4">
+        <div className="mx-auto w-12 h-12 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center">
+          <AlertTriangle className="h-6 w-6 text-rose-400" />
+        </div>
+        <h3 className="text-base font-bold text-white">Falha ao carregar Fundação WMS</h3>
+        <p className="text-xs text-rose-300">{errorMsg}</p>
+        <div className="flex items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={loadFoundation}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs cursor-pointer"
+          >
+            <RefreshCw className="h-3.5 w-3.5" /> Tentar Novamente
+          </button>
+          {!fbUser && (
+            <button
+              type="button"
+              onClick={handleGoogleSignIn}
+              disabled={signingIn}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-cyan-500/40 bg-cyan-500/10 text-cyan-200 font-bold text-xs cursor-pointer"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" /> {signingIn ? 'A autenticar...' : 'Ligar Conta Google'}
+            </button>
+          )}
+        </div>
       </div>
     );
   }
@@ -620,7 +717,7 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="px-3 py-1.5 rounded-lg bg-[#141E2B] border border-[#243244] text-slate-300 font-mono text-[11px]">
-              {fbUser.email}
+              {fbUser?.email || snapshot?.actor?.name || getActiveWmsActorLabel()}
             </span>
             <button
               type="button"
@@ -631,14 +728,16 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
               <RefreshCw className={`h-3.5 w-3.5 text-cyan-400 ${loading ? 'animate-spin' : ''}`} />
               <span>Actualizar</span>
             </button>
-            <button
-              type="button"
-              onClick={handleSignOut}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#162130] hover:bg-rose-500/15 border border-[#26364A] hover:border-rose-500/30 text-slate-300 hover:text-rose-300 transition cursor-pointer"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span>Sair</span>
-            </button>
+            {fbUser ? (
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#162130] hover:bg-rose-500/15 border border-[#26364A] hover:border-rose-500/30 text-slate-300 hover:text-rose-300 transition cursor-pointer"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>Sair Google</span>
+              </button>
+            ) : null}
           </div>
         </div>
 
@@ -823,7 +922,9 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
                 <label className="block text-[10.5px] text-slate-400 mb-1">Quantidade</label>
                 <input
                   type="number"
+                  min="0.001"
                   step="any"
+                  required
                   value={uomQty}
                   onChange={(e) => setUomQty(e.target.value)}
                   className="w-full px-3 py-2 rounded-lg bg-[#0A1017] border border-[#243244] text-slate-100 font-mono"
@@ -863,11 +964,12 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
 
               <button
                 type="button"
+                disabled={submittingAction === 'uom'}
                 onClick={handleRunUomConvert}
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold disabled:opacity-50 cursor-pointer"
               >
                 <ArrowRightLeft className="h-3.5 w-3.5" />
-                <span>Converter</span>
+                <span>{submittingAction === 'uom' ? 'A converter...' : 'Converter'}</span>
               </button>
             </div>
 
@@ -1348,9 +1450,10 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
               </div>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold cursor-pointer"
+                disabled={submittingAction === 'rule'}
+                className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold disabled:opacity-50 cursor-pointer"
               >
-                Guardar Regra
+                {submittingAction === 'rule' ? 'A guardar...' : 'Guardar Regra'}
               </button>
             </form>
 
@@ -1554,9 +1657,10 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
               </select>
               <button
                 type="submit"
-                className="px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold cursor-pointer"
+                disabled={submittingAction === 'cost-center'}
+                className="px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold disabled:opacity-50 cursor-pointer"
               >
-                + Registar Centro de Custo
+                {submittingAction === 'cost-center' ? 'A registar...' : '+ Registar Centro de Custo'}
               </button>
             </form>
 
@@ -1717,7 +1821,9 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
                 <label className="block text-slate-400 mb-1">Peso Unitário (kg)</label>
                 <input
                   type="number"
+                  min="0.001"
                   step="any"
+                  required
                   value={newProd.unitWeightKg}
                   onChange={(e) => setNewProd({ ...newProd, unitWeightKg: e.target.value })}
                   className="w-full px-3 py-2 rounded-lg bg-[#0B1017] border border-[#243448] text-white font-mono"
@@ -1727,6 +1833,8 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
                 <label className="block text-slate-400 mb-1">Custo Médio Unitário (Kz)</label>
                 <input
                   type="number"
+                  min="0"
+                  step="any"
                   value={newProd.averageUnitCostAoa}
                   onChange={(e) => setNewProd({ ...newProd, averageUnitCostAoa: e.target.value })}
                   className="w-full px-3 py-2 rounded-lg bg-[#0B1017] border border-[#243448] text-white font-mono"
@@ -1771,9 +1879,10 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold cursor-pointer"
+                disabled={submittingAction === 'product'}
+                className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold disabled:opacity-50 cursor-pointer"
               >
-                Guardar Artigo Universal
+                {submittingAction === 'product' ? 'A guardar...' : 'Guardar Artigo Universal'}
               </button>
             </div>
           </form>
@@ -1835,8 +1944,12 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
               <button type="button" onClick={() => setShowNewCategoryModal(false)} className="px-3 py-2 rounded-lg bg-[#162130] text-slate-300 cursor-pointer">
                 Cancelar
               </button>
-              <button type="submit" className="px-4 py-2 rounded-lg bg-cyan-500 text-slate-950 font-bold cursor-pointer">
-                Criar Categoria
+              <button
+                type="submit"
+                disabled={submittingAction === 'category'}
+                className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold disabled:opacity-50 cursor-pointer"
+              >
+                {submittingAction === 'category' ? 'A criar...' : 'Criar Categoria'}
               </button>
             </div>
           </form>
@@ -1909,6 +2022,9 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
               </select>
               <input
                 type="number"
+                min="1"
+                step="any"
+                required
                 placeholder="Peso Máx (kg)"
                 value={newLoc.maxWeightKg}
                 onChange={(e) => setNewLoc({ ...newLoc, maxWeightKg: e.target.value })}
@@ -1916,7 +2032,9 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
               />
               <input
                 type="number"
-                step="0.1"
+                min="0.01"
+                step="0.01"
+                required
                 placeholder="Volume Máx (m³)"
                 value={newLoc.maxVolumeM3}
                 onChange={(e) => setNewLoc({ ...newLoc, maxVolumeM3: e.target.value })}
@@ -1927,8 +2045,12 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
               <button type="button" onClick={() => setShowNewLocationModal(false)} className="px-3 py-2 rounded-lg bg-[#162130] text-slate-300 cursor-pointer">
                 Cancelar
               </button>
-              <button type="submit" className="px-4 py-2 rounded-lg bg-cyan-500 text-slate-950 font-bold cursor-pointer">
-                Criar Localização
+              <button
+                type="submit"
+                disabled={submittingAction === 'location'}
+                className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold disabled:opacity-50 cursor-pointer"
+              >
+                {submittingAction === 'location' ? 'A criar...' : 'Criar Localização'}
               </button>
             </div>
           </form>
@@ -2041,8 +2163,9 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
                     </select>
                     <input
                       type="number"
-                      min="1"
+                      min="0.001"
                       step="any"
+                      required
                       value={ln.qty}
                       onChange={(e) =>
                         setNewLpnLines((prev) =>
@@ -2090,8 +2213,12 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
               <button type="button" onClick={() => setShowNewLpnModal(false)} className="px-4 py-2 rounded-lg bg-[#162130] text-slate-300 cursor-pointer">
                 Cancelar
               </button>
-              <button type="submit" className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold cursor-pointer">
-                Validar &amp; Criar LPN
+              <button
+                type="submit"
+                disabled={submittingAction === 'lpn'}
+                className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold disabled:opacity-50 cursor-pointer"
+              >
+                {submittingAction === 'lpn' ? 'A criar LPN...' : 'Validar & Criar LPN'}
               </button>
             </div>
           </form>
@@ -2159,8 +2286,12 @@ export const WmsFoundationPanel: React.FC<WmsFoundationPanelProps> = ({
               <button type="button" onClick={() => setMovingLpn(null)} className="px-4 py-2 rounded-lg bg-[#162130] text-slate-300 cursor-pointer">
                 Cancelar
               </button>
-              <button type="submit" className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold cursor-pointer">
-                Confirmar Transferência
+              <button
+                type="submit"
+                disabled={submittingAction === 'move-lpn'}
+                className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold disabled:opacity-50 cursor-pointer"
+              >
+                {submittingAction === 'move-lpn' ? 'A transferir...' : 'Confirmar Transferência'}
               </button>
             </div>
           </form>

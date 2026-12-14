@@ -23,6 +23,7 @@ import {
   Printer,
   Download,
   History,
+  MessageSquare,
 } from 'lucide-react';
 import { printElement, downloadDocumentPdf } from '../../utils/printDocument';
 import {
@@ -37,7 +38,6 @@ import {
 import { fleetService } from '../../services/fleetService';
 import { employeeService } from '../../services/employeeService';
 import { warehouseService } from '../../services/warehouseService';
-import { DepartmentPurchaseBar } from './wms/PurchaseRequestTracker';
 
 interface ManutencaoStationProps {
   vehicles: Vehicle[];
@@ -280,7 +280,23 @@ export const ManutencaoStation: React.FC<ManutencaoStationProps> = ({
 
   return (
     <div className="space-y-6">
-      <DepartmentPurchaseBar department="OFICINA" showToast={showToast} />
+      <div className="rounded-xl border border-cyan-500/25 bg-[#101720] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span className="text-slate-300">
+          <strong className="text-cyan-300">Fluxo Centralizado de Peças:</strong> Solicite peças e consumíveis ao Armazém Central no canal <span className="font-mono text-cyan-200">#armazem-pecas</span>; em caso de ruptura, o Armazém emite a compra ao Comercial.
+        </span>
+        <button
+          type="button"
+          onClick={() =>
+            window.dispatchEvent(
+              new CustomEvent('nexxus-open-messenger', { detail: { channel: 'armazem-pecas' } })
+            )
+          }
+          className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 px-3 py-1.5 font-bold text-cyan-300 cursor-pointer"
+        >
+          <MessageSquare className="h-3.5 w-3.5" />
+          <span>Solicitar Peças ao Armazém</span>
+        </button>
+      </div>
       {/* CMMS Enterprise Header */}
       <div className="rounded-xl border border-[#26333F] bg-[#131C24] p-5 shadow-lg">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#26333F] pb-4">

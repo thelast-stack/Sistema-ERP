@@ -125,7 +125,11 @@ class RoutePricingService {
 
   private notify() {
     this.listeners.forEach((cb) => {
-      try { cb(); } catch {}
+      try {
+        cb();
+      } catch (err) {
+        console.warn('Erro em listener do RoutePricingService:', err);
+      }
     });
   }
 
@@ -139,7 +143,9 @@ class RoutePricingService {
           return;
         }
       }
-    } catch {}
+    } catch (err) {
+      console.warn('Aviso ao carregar rotas contratuais do localStorage:', err);
+    }
     this.routes = [...INITIAL_ROUTE_PRICING];
     this.saveToStorage();
   }
@@ -147,7 +153,9 @@ class RoutePricingService {
   private saveToStorage() {
     try {
       localStorage.setItem(ROUTES_STORAGE_KEY, JSON.stringify(this.routes));
-    } catch {}
+    } catch (err) {
+      console.warn('Aviso ao guardar rotas contratuais no localStorage:', err);
+    }
   }
 
   private async initFirestoreSync() {
@@ -219,7 +227,9 @@ class RoutePricingService {
     this.notify();
     try {
       await deleteDoc(doc(dbFirestore, 'routesPricing', id));
-    } catch {}
+    } catch (err) {
+      console.warn('Aviso ao eliminar rota contratual no Firestore:', err);
+    }
   }
 }
 

@@ -87,7 +87,9 @@ export const RealLiquidationPanel: React.FC<RealLiquidationPanelProps> = ({
       unsubs.forEach((u) => {
         try {
           u();
-        } catch {}
+        } catch (err) {
+          console.warn('Erro ao cancelar subscrição em RealLiquidationPanel:', err);
+        }
       });
     };
   }, []);

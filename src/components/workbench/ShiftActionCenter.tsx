@@ -18,6 +18,9 @@ import {
   Maximize2,
   ExternalLink,
   Filter,
+  Send,
+  Users,
+  Hash,
 } from 'lucide-react';
 import {
   TransportOrder,
@@ -29,6 +32,9 @@ import {
   MaintenanceRecord,
   NexxusUser,
 } from '../../types';
+import { employeeService } from '../../services/employeeService';
+import { messageService } from '../../services/messageService';
+import { CHANNELS } from '../InternalMessenger';
 
 export interface ActionItem {
   id: string;
@@ -73,7 +79,8 @@ export const ShiftActionCenter: React.FC<ShiftActionCenterProps> = ({
     try {
       const saved = localStorage.getItem('nexxus_shift_center_expanded');
       return saved ? JSON.parse(saved) : false;
-    } catch {
+    } catch (err) {
+      console.warn('Aviso ao ler estado do ShiftActionCenter no localStorage:', err);
       return false;
     }
   });
@@ -82,23 +89,154 @@ export const ShiftActionCenter: React.FC<ShiftActionCenterProps> = ({
   const [isPopUpOpen, setIsPopUpOpen] = useState<boolean>(false);
   const [filterPriority, setFilterPriority] = useState<'TODAS' | 'ALTA' | 'NORMAL'>('TODAS');
 
+  // Estado de Encaminhamento / Notificação Direcionada (#5)
+  const [forwardAction, setForwardAction] = useState<ActionItem | null>(null);
+  const [forwardMode, setForwardMode] = useState<'employee' | 'channel'>('channel');
+  const [forwardEmployeeId, setForwardEmployeeId] = useState<string>('');
+  const [forwardChannelId, setForwardChannelId] = useState<string>('operacoes');
+  const [forwardNote, setForwardNote] = useState<string>('');
+  const [forwardUrgent, setForwardUrgent] = useState<boolean>(true);
+  const [forwarding, setForwarding] = useState<boolean>(false);
+  const [forwardError, setForwardError] = useState<string | null>(null);
+  const [forwardedMap, setForwardedMap] = useState<Record<string, string>>({});
+
+  const employees = useMemo(() => {
+    const all = employeeService.getAll();
+    return all.filter((e) => !currentUser || e.id !== currentUser.id);
+  }, [currentUser]);
+
+  const openForwardModal = (act: ActionItem) => {
+    const defaultChannel =
+      act.id === 'fadiga-motoristas'
+        ? 'rh'
+        : act.id === 'oficina-cmms'
+        ? 'oficina'
+        : act.id === 'faturas-contingencia'
+        ? 'comercial'
+        : act.id === 'checklists-pendentes'
+        ? 'motoristas'
+        : 'operacoes';
+    setForwardAction(act);
+    setForwardMode('channel');
+    setForwardChannelId(defaultChannel);
+    setForwardEmployeeId(employees[0]?.id || '');
+    setForwardNote(`[ALERTA DO TURNO · ${act.category}]\n${act.title}\n${act.description}`);
+    setForwardUrgent(act.priority === 'ALTA');
+    setForwardError(null);
+  };
+
+  const handleConfirmForward = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!forwardAction || forwarding) return;
+    if (!forwardNote.trim()) {
+      setForwardError('Escreva uma nota ou instrução para o destinatário.');
+      return;
+    }
+
+    setForwarding(true);
+    setForwardError(null);
+
+    try {
+      const sender = currentUser || {
+        id: 'emp-ope-01',
+        name: 'Coordenação de Turno',
+        role: 'operacoes' as const,
+        roleTitle: 'Coordenador de Turno',
+        department: 'Operações & Tráfego',
+        employeeNumber: 'OPE-001',
+        avatarInitials: 'CT',
+      };
+
+      const contextType: 'veiculo' | 'ordem_trabalho' | 'viagem' | 'rh' =
+        forwardAction.id === 'fadiga-motoristas'
+          ? 'rh'
+          : forwardAction.id === 'oficina-cmms'
+          ? 'ordem_trabalho'
+          : forwardAction.id === 'checklists-pendentes' || forwardAction.id === 'sinistros-abertos'
+          ? 'veiculo'
+          : 'viagem';
+
+      let targetLabel = '';
+      if (forwardMode === 'employee') {
+        const emp = employees.find((item) => item.id === forwardEmployeeId);
+        if (!emp) {
+          setForwardError('Seleccione um colaborador válido.');
+          return;
+        }
+        await messageService.sendMessage({
+          senderId: sender.id,
+          senderName: sender.name,
+          senderRole: sender.role,
+          senderRoleTitle: sender.roleTitle,
+          senderDepartment: sender.department,
+          senderEmployeeNumber: sender.employeeNumber,
+          senderAvatarInitials: sender.avatarInitials,
+          recipientId: emp.id,
+          recipientName: emp.name,
+          recipientEmployeeNumber: emp.employeeNumber,
+          content: forwardNote.trim(),
+          priority: forwardUrgent ? 'urgente' : 'normal',
+          contextRef: {
+            type: contextType,
+            id: forwardAction.id,
+            label: forwardAction.title,
+          },
+        });
+        targetLabel = emp.name;
+      } else {
+        const ch = CHANNELS.find((c) => c.id === forwardChannelId) || CHANNELS[0];
+        await messageService.sendMessage({
+          senderId: sender.id,
+          senderName: sender.name,
+          senderRole: sender.role,
+          senderRoleTitle: sender.roleTitle,
+          senderDepartment: sender.department,
+          senderEmployeeNumber: sender.employeeNumber,
+          senderAvatarInitials: sender.avatarInitials,
+          channel: ch.id,
+          content: forwardNote.trim(),
+          priority: forwardUrgent ? 'urgente' : 'normal',
+          contextRef: {
+            type: contextType,
+            id: forwardAction.id,
+            label: forwardAction.title,
+          },
+        });
+        targetLabel = `#${ch.label}`;
+      }
+
+      setForwardedMap((prev) => ({ ...prev, [forwardAction.id]: targetLabel }));
+      setForwardAction(null);
+    } catch (err: any) {
+      setForwardError(err?.message || 'Não foi possível enviar a notificação.');
+    } finally {
+      setForwarding(false);
+    }
+  };
+
   // Fechar o pop-up com tecla Escape
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isPopUpOpen) {
-        setIsPopUpOpen(false);
+      if (e.key === 'Escape') {
+        if (forwardAction) {
+          setForwardAction(null);
+        } else if (isPopUpOpen) {
+          setIsPopUpOpen(false);
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isPopUpOpen]);
+  }, [isPopUpOpen, forwardAction]);
 
   const handleToggleExpand = () => {
     setIsExpanded((prev) => {
       const next = !prev;
       try {
         localStorage.setItem('nexxus_shift_center_expanded', JSON.stringify(next));
-      } catch {}
+      } catch (err) {
+        console.warn('Aviso ao guardar estado do ShiftActionCenter no localStorage:', err);
+      }
       return next;
     });
   };
@@ -378,19 +516,35 @@ export const ShiftActionCenter: React.FC<ShiftActionCenterProps> = ({
                         </p>
                       </div>
 
-                      <div className="mt-3 pt-2.5 border-t border-[#1F2634] flex items-center justify-end">
-                        <button
-                          type="button"
-                          onClick={() => handleActionClick(act.targetModuleId, act.targetSubTab)}
-                          className={`w-full py-1.5 px-3 rounded-lg text-[11px] font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-sm ${
-                            isHigh
-                              ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 font-sans'
-                              : 'bg-[#1C2332] hover:bg-[#252E42] text-slate-200 border border-[#2E374C]'
-                          }`}
-                        >
-                          <span>{act.actionLabel}</span>
-                          <ArrowRight className="h-3 w-3" />
-                        </button>
+                      <div className="mt-3 pt-2.5 border-t border-[#1F2634] space-y-2">
+                        {forwardedMap[act.id] && (
+                          <div className="text-[10px] font-sans text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded px-2 py-1">
+                            ✓ Encaminhado para <strong>{forwardedMap[act.id]}</strong>
+                          </div>
+                        )}
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleActionClick(act.targetModuleId, act.targetSubTab)}
+                            className={`flex-1 py-1.5 px-3 rounded-lg text-[11px] font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-sm ${
+                              isHigh
+                                ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 font-sans'
+                                : 'bg-[#1C2332] hover:bg-[#252E42] text-slate-200 border border-[#2E374C]'
+                            }`}
+                          >
+                            <span>{act.actionLabel}</span>
+                            <ArrowRight className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openForwardModal(act)}
+                            title="Encaminhar alerta a colaborador ou grupo"
+                            className="py-1.5 px-2.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-300 text-[11px] font-sans font-bold transition flex items-center gap-1 cursor-pointer shrink-0"
+                          >
+                            <Send className="h-3 w-3" />
+                            <span>Notificar</span>
+                          </button>
+                        </div>
                       </div>
                     </div>
                   );
@@ -561,19 +715,34 @@ export const ShiftActionCenter: React.FC<ShiftActionCenterProps> = ({
                           </p>
                         </div>
 
-                        <div className="mt-4 pt-3 border-t border-[#212938] flex items-center justify-end">
-                          <button
-                            type="button"
-                            onClick={() => handleActionClick(act.targetModuleId, act.targetSubTab)}
-                            className={`w-full py-2 px-4 rounded-lg text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer shadow-md ${
-                              isHigh
-                                ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold'
-                                : 'bg-[#1C2332] hover:bg-[#252E42] text-slate-200 border border-[#2E374C]'
-                            }`}
-                          >
-                            <span>{act.actionLabel}</span>
-                            <ArrowRight className="h-3.5 w-3.5" />
-                          </button>
+                        <div className="mt-4 pt-3 border-t border-[#212938] space-y-2">
+                          {forwardedMap[act.id] && (
+                            <div className="text-[11px] text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded-lg px-2.5 py-1">
+                              ✓ Alerta encaminhado para <strong>{forwardedMap[act.id]}</strong>
+                            </div>
+                          )}
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleActionClick(act.targetModuleId, act.targetSubTab)}
+                              className={`flex-1 py-2 px-4 rounded-lg text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer shadow-md ${
+                                isHigh
+                                  ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold'
+                                  : 'bg-[#1C2332] hover:bg-[#252E42] text-slate-200 border border-[#2E374C]'
+                              }`}
+                            >
+                              <span>{act.actionLabel}</span>
+                              <ArrowRight className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openForwardModal(act)}
+                              className="py-2 px-3 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-300 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shrink-0"
+                            >
+                              <Send className="h-3.5 w-3.5" />
+                              <span>Encaminhar</span>
+                            </button>
+                          </div>
                         </div>
                       </div>
                     );
@@ -595,6 +764,150 @@ export const ShiftActionCenter: React.FC<ShiftActionCenterProps> = ({
                 Fechar
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          MODAL: ENCAMINHAR / NOTIFICAR ALERTA PARA COLABORADOR OU CANAL
+          ========================================================================= */}
+      {forwardAction && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          onClick={() => !forwarding && setForwardAction(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl border border-cyan-500/40 bg-[#0F131C] p-5 shadow-2xl space-y-4 font-sans text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between border-b border-[#1E2534] pb-3">
+              <div>
+                <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-cyan-400">
+                  Encaminhar Alerta do Turno
+                </span>
+                <h3 className="text-sm font-bold text-white mt-0.5">{forwardAction.title}</h3>
+              </div>
+              <button
+                type="button"
+                disabled={forwarding}
+                onClick={() => setForwardAction(null)}
+                className="rounded-lg p-1 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmForward} className="space-y-3">
+              <div className="grid grid-cols-2 gap-2 rounded-lg bg-[#141A24] p-1 border border-[#1E2534]">
+                <button
+                  type="button"
+                  onClick={() => setForwardMode('channel')}
+                  className={`flex items-center justify-center gap-1.5 py-2 rounded-md font-bold transition cursor-pointer ${
+                    forwardMode === 'channel'
+                      ? 'bg-cyan-500 text-slate-950'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Hash className="h-3.5 w-3.5" />
+                  <span>Grupo Operacional</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setForwardMode('employee')}
+                  className={`flex items-center justify-center gap-1.5 py-2 rounded-md font-bold transition cursor-pointer ${
+                    forwardMode === 'employee'
+                      ? 'bg-cyan-500 text-slate-950'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Users className="h-3.5 w-3.5" />
+                  <span>Colaborador Específico</span>
+                </button>
+              </div>
+
+              {forwardMode === 'channel' ? (
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">
+                    Canal / Sector Destino *
+                  </label>
+                  <select
+                    value={forwardChannelId}
+                    onChange={(e) => setForwardChannelId(e.target.value)}
+                    className="w-full rounded-lg border border-[#26333F] bg-[#0B1119] px-3 py-2 text-white"
+                  >
+                    {CHANNELS.map((ch) => (
+                      <option key={ch.id} value={ch.id}>
+                        #{ch.label} — {ch.badge}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">
+                    Colaborador Destinatário *
+                  </label>
+                  <select
+                    value={forwardEmployeeId}
+                    onChange={(e) => setForwardEmployeeId(e.target.value)}
+                    className="w-full rounded-lg border border-[#26333F] bg-[#0B1119] px-3 py-2 text-white"
+                  >
+                    {employees.map((emp) => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.name} — {emp.roleTitle} ({emp.department})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-slate-300 font-bold mb-1">
+                  Mensagem / Instrução de Turno *
+                </label>
+                <textarea
+                  rows={4}
+                  required
+                  value={forwardNote}
+                  onChange={(e) => setForwardNote(e.target.value)}
+                  className="w-full rounded-lg border border-[#26333F] bg-[#0B1119] p-2.5 text-white focus:border-cyan-500 outline-none"
+                />
+              </div>
+
+              <label className="flex items-center gap-2 text-rose-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={forwardUrgent}
+                  onChange={(e) => setForwardUrgent(e.target.checked)}
+                />
+                <span>Marcar notificação como URGENTE no comunicador interno</span>
+              </label>
+
+              {forwardError && (
+                <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-rose-200">
+                  {forwardError}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-[#1E2534]">
+                <button
+                  type="button"
+                  disabled={forwarding}
+                  onClick={() => setForwardAction(null)}
+                  className="rounded-lg border border-[#26333F] bg-[#182430] px-4 py-2 font-bold text-slate-300 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={forwarding}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 px-4 py-2 font-bold text-slate-950 disabled:opacity-50 cursor-pointer"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>{forwarding ? 'A enviar...' : 'Enviar Notificação'}</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

@@ -12,7 +12,36 @@ export const requireAuth = async (
   next: NextFunction
 ): Promise<void> => {
   const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+  if (!authHeader) {
+    res.status(401).json({ error: 'Unauthorized: Missing token' });
+    return;
+  }
+
+  if (authHeader.startsWith('NexxusSession ')) {
+    const uidFromAuth = authHeader.slice('NexxusSession '.length).trim();
+    const headerUid = String(req.headers['x-nexxus-uid'] || uidFromAuth || '').trim();
+    if (!headerUid) {
+      res.status(401).json({ error: 'Unauthorized: Invalid NEXXUS session' });
+      return;
+    }
+    const rawName = String(req.headers['x-nexxus-name'] || 'Operador NEXXUS');
+    let decodedName = rawName;
+    try {
+      decodedName = decodeURIComponent(rawName);
+    } catch {
+      decodedName = rawName;
+    }
+    const email = String(req.headers['x-nexxus-email'] || `${headerUid}@nexxus.ao`).trim();
+    req.user = {
+      uid: headerUid,
+      email,
+      name: decodedName,
+    } as unknown as DecodedIdToken;
+    next();
+    return;
+  }
+
+  if (!authHeader.startsWith('Bearer ')) {
     res.status(401).json({ error: 'Unauthorized: Missing token' });
     return;
   }

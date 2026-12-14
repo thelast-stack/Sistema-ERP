@@ -80,6 +80,7 @@ export const PdfExportCenterModal: React.FC<PdfExportCenterModalProps> = ({
   const [includeSignatures, setIncludeSignatures] = useState<boolean>(true);
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [exporting, setExporting] = useState<boolean>(false);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   // Sync when activeModuleId changes if user opens modal afresh
   useEffect(() => {
@@ -219,6 +220,7 @@ export const PdfExportCenterModal: React.FC<PdfExportCenterModalProps> = ({
   })();
 
   const handleExport = async () => {
+    setExportError(null);
     setExporting(true);
     try {
       const options = {
@@ -305,8 +307,10 @@ export const PdfExportCenterModal: React.FC<PdfExportCenterModalProps> = ({
         onClose();
       }
     } catch (err: any) {
+      const msg = err?.message || 'Falha inesperada';
       console.error('Erro na exportação de PDF:', err);
-      alert(`Erro ao gerar PDF: ${err.message || 'Falha inesperada'}`);
+      setExportError(`Erro ao gerar PDF: ${msg}`);
+      onSuccessToast?.(`Erro ao gerar PDF: ${msg}`);
     } finally {
       setExporting(false);
     }
@@ -521,6 +525,12 @@ export const PdfExportCenterModal: React.FC<PdfExportCenterModalProps> = ({
         </div>
 
         {/* Modal Footer */}
+        {exportError && (
+          <div className="mx-5 mt-3 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200 flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+            <span>{exportError}</span>
+          </div>
+        )}
         <div className="flex items-center justify-between border-t border-[#21303E] bg-[#121B25] p-5">
           <div className="text-xs text-slate-400 hidden sm:block">
             Emitido por <strong className="text-slate-200">{currentUser?.name || 'Operador'}</strong> ({currentUser?.roleTitle || 'Logística'})

@@ -10,6 +10,13 @@
  * 4. Validar se múltiplos artigos podem coexistir dentro do mesmo LPN Misto.
  */
 
+import {
+  roundWmsQty,
+  roundWmsVolume,
+  roundWmsWeight,
+  WMS_QTY_EPSILON,
+} from './uomConverter.ts';
+
 export type CompatibilityRuleType = 'ALLOWED' | 'PROHIBITED' | 'SEPARATED_ZONE';
 
 export interface CompatibilityClassSpec {
@@ -296,25 +303,25 @@ export function validateProductInLocation(
   const addedWeight = safeQty * (product.unitWeightKg || 0);
   const addedVolume = safeQty * (product.volumeM3 || 0);
 
-  const projectedWeight = Number((location.currentWeightKg + addedWeight).toFixed(4));
-  const projectedVolume = Number((location.currentVolumeM3 + addedVolume).toFixed(6));
-  const projectedUnits = Number((location.currentUnits + safeQty).toFixed(4));
+  const projectedWeight = roundWmsWeight(location.currentWeightKg + addedWeight);
+  const projectedVolume = roundWmsVolume(location.currentVolumeM3 + addedVolume);
+  const projectedUnits = roundWmsQty(location.currentUnits + safeQty);
 
   const weightPct = location.maxWeightKg > 0 ? Math.round((projectedWeight / location.maxWeightKg) * 100) : 0;
   const volumePct = location.maxVolumeM3 > 0 ? Math.round((projectedVolume / location.maxVolumeM3) * 100) : 0;
   const unitsPct = location.maxUnits > 0 ? Math.round((projectedUnits / location.maxUnits) * 100) : 0;
 
-  if (location.maxWeightKg > 0 && projectedWeight > location.maxWeightKg + 1e-6) {
+  if (location.maxWeightKg > 0 && projectedWeight > location.maxWeightKg + WMS_QTY_EPSILON) {
     violations.push(
       `Excesso de peso na localização ${location.code}: ${projectedWeight.toFixed(1)} kg excede a capacidade máxima estrutural de ${location.maxWeightKg.toFixed(1)} kg.`
     );
   }
-  if (location.maxVolumeM3 > 0 && projectedVolume > location.maxVolumeM3 + 1e-6) {
+  if (location.maxVolumeM3 > 0 && projectedVolume > location.maxVolumeM3 + 1e-5) {
     violations.push(
       `Excesso de volume na localização ${location.code}: ${projectedVolume.toFixed(3)} m³ excede o limite de ${location.maxVolumeM3.toFixed(3)} m³.`
     );
   }
-  if (location.maxUnits > 0 && projectedUnits > location.maxUnits + 1e-6) {
+  if (location.maxUnits > 0 && projectedUnits > location.maxUnits + WMS_QTY_EPSILON) {
     violations.push(
       `Excesso de unidades na localização ${location.code}: ${projectedUnits} excede o limite de ${location.maxUnits} unidades.`
     );

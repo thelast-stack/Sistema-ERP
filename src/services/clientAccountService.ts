@@ -65,7 +65,11 @@ class ClientAccountService {
 
   private notify() {
     this.listeners.forEach((cb) => {
-      try { cb(); } catch {}
+      try {
+        cb();
+      } catch (err) {
+        console.warn('Erro em listener do ClientAccountService:', err);
+      }
     });
   }
 
@@ -75,7 +79,8 @@ class ClientAccountService {
       if (raw) {
         this.plans = JSON.parse(raw);
       }
-    } catch {
+    } catch (err) {
+      console.warn('Aviso ao carregar planos de pagamento do localStorage:', err);
       this.plans = [];
     }
   }
@@ -83,7 +88,9 @@ class ClientAccountService {
   private saveToStorage() {
     try {
       localStorage.setItem(PLANS_STORAGE_KEY, JSON.stringify(this.plans));
-    } catch {}
+    } catch (err) {
+      console.warn('Aviso ao guardar planos de pagamento no localStorage:', err);
+    }
   }
 
   private async initFirestoreSync() {
@@ -309,7 +316,9 @@ class ClientAccountService {
     this.notify();
     try {
       await setDoc(doc(dbFirestore, 'clientPaymentPlans', plan.id), JSON.parse(JSON.stringify(plan)), { merge: true });
-    } catch {}
+    } catch (err) {
+      console.warn('Aviso ao sincronizar plano de pagamento no Firestore:', err);
+    }
     return plan;
   }
 
@@ -330,7 +339,9 @@ class ClientAccountService {
     this.notify();
     try {
       await setDoc(doc(dbFirestore, 'clientPaymentPlans', plan.id), JSON.parse(JSON.stringify(plan)), { merge: true });
-    } catch {}
+    } catch (err) {
+      console.warn('Aviso ao sincronizar liquidação de parcela no Firestore:', err);
+    }
     return plan;
   }
 }

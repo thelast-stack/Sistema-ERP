@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -11,16 +12,16 @@ import {
   Trash2,
   X,
   XCircle,
-  LogIn,
 } from 'lucide-react';
-import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup, type User } from 'firebase/auth';
-import { auth } from '../../../services/firebase';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import { auth, getActiveWmsActorLabel } from '../../../lib/firebase';
 import {
   wmsApiClient,
   type WmsFoundationSnapshot,
   type WmsPurchaseRequestDto,
   type WmsPurchaseRequestStatus,
 } from '../../../services/wms/wmsApiClient';
+import { INITIAL_WAREHOUSE_ITEMS } from '../../../services/warehouseService';
 
 export type ProcurementDepartment = 'OFICINA' | 'FROTA' | 'RH' | 'OPERACOES' | 'ARMAZEM';
 
@@ -206,6 +207,9 @@ export const DepartmentPurchaseBar: React.FC<DepartmentPurchaseBarProps> = ({
   const [user, setUser] = useState<User | null>(auth.currentUser);
   const [requests, setRequests] = useState<WmsPurchaseRequestDto[]>([]);
   const [foundation, setFoundation] = useState<WmsFoundationSnapshot | null>(null);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
@@ -230,45 +234,55 @@ export const DepartmentPurchaseBar: React.FC<DepartmentPurchaseBarProps> = ({
   }, []);
 
   const loadData = async () => {
-    if (!auth.currentUser) return;
     setLoading(true);
+    setLoadError(null);
     try {
       const snap = await wmsApiClient.getPurchaseRequests(department);
       setRequests(snap.requests);
-    } catch (err) {
-      console.debug('DepartmentPurchaseBar load skipped:', err);
+    } catch (err: any) {
+      setLoadError(err?.message || 'Não foi possível carregar os pedidos de compra.');
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (!user) return;
     loadData();
+    const timer = window.setInterval(loadData, 15000);
     const handler = () => {
       loadData();
     };
     window.addEventListener('nexxus:procurement-updated', handler);
-    return () => window.removeEventListener('nexxus:procurement-updated', handler);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('nexxus:procurement-updated', handler);
+    };
   }, [user, department]);
 
-  const openNewModal = async () => {
-    if (!auth.currentUser) {
-      try {
-        await signInWithPopup(auth, new GoogleAuthProvider());
-      } catch {
-        showToast('Inicie sessão Google para emitir pedidos de compra ao Comercial e Armazém.');
-        return;
+  const loadCatalogProducts = async () => {
+    setCatalogLoading(true);
+    setCatalogError(null);
+    try {
+      const f = await wmsApiClient.getFoundation();
+      setFoundation(f);
+      if (!f.products || f.products.length === 0) {
+        setCatalogError('Catálogo WMS sem artigos cadastrados. Pode digitar um item livre abaixo.');
       }
+    } catch (err: any) {
+      setCatalogError(
+        err?.message || 'Erro ao carregar catálogo WMS. A utilizar referência local de peças.'
+      );
+    } finally {
+      setCatalogLoading(false);
     }
+  };
+
+  const openNewModal = async () => {
     setVehiclePlate(defaultVehiclePlate);
     setWorkOrderId(defaultWorkOrderId);
     setModalOpen(true);
-    if (!foundation) {
-      try {
-        const f = await wmsApiClient.getFoundation();
-        setFoundation(f);
-      } catch {}
+    if (!foundation || foundation.products.length === 0) {
+      await loadCatalogProducts();
     }
   };
 
@@ -285,16 +299,37 @@ export const DepartmentPurchaseBar: React.FC<DepartmentPurchaseBarProps> = ({
     [requests]
   );
 
-  const handleProductPick = (index: number, prodIdStr: string) => {
+  const catalogOptions = useMemo(() => {
+    if (foundation?.products && foundation.products.length > 0) {
+      return foundation.products.map((p) => ({
+        key: String(p.id),
+        productId: String(p.id),
+        sku: p.sku,
+        name: p.name,
+        uom: p.baseUom || 'UN',
+        cost: p.averageUnitCostAoa || 0,
+      }));
+    }
+    return INITIAL_WAREHOUSE_ITEMS.map((item) => ({
+      key: `local:${item.id}`,
+      productId: '',
+      sku: item.sku,
+      name: item.name,
+      uom: item.unit || 'UN',
+      cost: item.averageUnitCostAoa || 0,
+    }));
+  }, [foundation]);
+
+  const handleProductPick = (index: number, optionKey: string) => {
     const next = [...lines];
-    const prod = foundation?.products.find((p) => String(p.id) === prodIdStr);
-    if (prod) {
+    const picked = catalogOptions.find((opt) => opt.key === optionKey);
+    if (picked) {
       next[index] = {
         ...next[index],
-        productId: prodIdStr,
-        itemDescription: prod.name,
-        uomCode: prod.baseUom || 'UN',
-        unitPriceAoa: prod.averageUnitCostAoa || 0,
+        productId: picked.productId,
+        itemDescription: picked.name,
+        uomCode: picked.uom,
+        unitPriceAoa: picked.cost,
       };
     } else {
       next[index] = { ...next[index], productId: '' };
@@ -304,13 +339,21 @@ export const DepartmentPurchaseBar: React.FC<DepartmentPurchaseBarProps> = ({
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    const validLines = lines.filter(
-      (l) => l.itemDescription.trim().length > 0 && Number(l.requestedQty) > 0
+    const hasInvalidLine = lines.some(
+      (l) =>
+        !l.itemDescription.trim() ||
+        !Number.isFinite(Number(l.requestedQty)) ||
+        Number(l.requestedQty) <= 0 ||
+        !Number.isFinite(Number(l.unitPriceAoa)) ||
+        Number(l.unitPriceAoa) < 0
     );
-    if (validLines.length === 0) {
-      showToast('Adicione pelo menos um artigo com descrição e quantidade válida.');
+    if (lines.length === 0 || hasInvalidLine) {
+      showToast(
+        'Todas as linhas devem ter descrição, quantidade superior a zero e preço unitário não negativo.'
+      );
       return;
     }
+    const validLines = lines;
 
     setSubmitting(true);
     try {
@@ -349,7 +392,7 @@ export const DepartmentPurchaseBar: React.FC<DepartmentPurchaseBarProps> = ({
     setConfirmingId(pr.id);
     try {
       await wmsApiClient.deliverPurchaseRequest(pr.id, {
-        deliveredToName: user?.displayName || pr.requesterName,
+        deliveredToName: user?.displayName || getActiveWmsActorLabel() || pr.requesterName,
       });
       showToast(
         `Levantamento do pedido ${pr.prNumber} confirmado por ${DEPARTMENT_LABELS[department]}!`
@@ -387,45 +430,53 @@ export const DepartmentPurchaseBar: React.FC<DepartmentPurchaseBarProps> = ({
               )}
             </div>
             <p className="text-[11px] text-slate-400">
-              {user ? (
-                <>
-                  {openRequests.length} em curso · {requests.length} total · Fluxo integrado Comercial → Pagamento → Armazém
-                </>
-              ) : (
-                'Inicie sessão Google para emitir pedidos de compra ao Comercial e acompanhar a chegada no Armazém.'
-              )}
+              {openRequests.length} em curso · {requests.length} total · Fluxo integrado Armazém → Comercial → Pagamento → Recepção
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {user && (
-            <button
-              type="button"
-              onClick={() => setExpanded((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#2A394C] bg-[#16202D] px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-[#1E2C3E] transition cursor-pointer"
-            >
-              {expanded ? (
-                <>
-                  Ocultar Acompanhamento <ChevronUp className="h-3.5 w-3.5" />
-                </>
-              ) : (
-                <>
-                  Acompanhar ({requests.length}) <ChevronDown className="h-3.5 w-3.5" />
-                </>
-              )}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setExpanded((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2A394C] bg-[#16202D] px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-[#1E2C3E] transition cursor-pointer"
+          >
+            {expanded ? (
+              <>
+                Ocultar Acompanhamento <ChevronUp className="h-3.5 w-3.5" />
+              </>
+            ) : (
+              <>
+                Acompanhar ({requests.length}) <ChevronDown className="h-3.5 w-3.5" />
+              </>
+            )}
+          </button>
           <button
             type="button"
             onClick={openNewModal}
             className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 px-3.5 py-1.5 text-xs font-bold text-slate-950 transition cursor-pointer"
           >
-            {user ? <Plus className="h-3.5 w-3.5 stroke-[2.5]" /> : <LogIn className="h-3.5 w-3.5" />}
+            <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
             Novo Pedido de Compra
           </button>
         </div>
       </div>
+
+      {loadError && (
+        <div className="flex items-center justify-between gap-2 border-t border-rose-500/30 bg-rose-500/10 px-4 py-2 text-xs text-rose-200">
+          <span className="flex items-center gap-2">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+            {loadError}
+          </span>
+          <button
+            type="button"
+            onClick={loadData}
+            className="font-bold text-rose-200 underline hover:text-white cursor-pointer"
+          >
+            Recarregar
+          </button>
+        </div>
+      )}
 
       {/* Faixa de chegada confirmada */}
       {arrivedRequests.length > 0 && !expanded && (
@@ -448,7 +499,7 @@ export const DepartmentPurchaseBar: React.FC<DepartmentPurchaseBarProps> = ({
       )}
 
       {/* Lista expansível com linha temporal de 6 etapas */}
-      {expanded && user && (
+      {expanded && (
         <div className="border-t border-[#1E2A38] bg-[#0D131B] p-4 space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-400">
@@ -626,28 +677,56 @@ export const DepartmentPurchaseBar: React.FC<DepartmentPurchaseBarProps> = ({
 
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <label className="text-xs font-semibold text-slate-300">
-                    Artigos Solicitados (Catálogo WMS ou Item Livre)
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setLines([
-                        ...lines,
-                        {
-                          productId: '',
-                          itemDescription: '',
-                          uomCode: 'UN',
-                          requestedQty: 1,
-                          unitPriceAoa: 0,
-                        },
-                      ])
-                    }
-                    className="inline-flex items-center gap-1 text-xs font-bold text-cyan-400 hover:text-cyan-300 cursor-pointer"
-                  >
-                    <Plus className="h-3.5 w-3.5" /> Adicionar Linha
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <label className="text-xs font-semibold text-slate-300">
+                      Artigos Solicitados (Catálogo WMS ou Item Livre)
+                    </label>
+                    {catalogLoading && (
+                      <span className="text-[11px] text-cyan-400 font-mono">A carregar catálogo...</span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={loadCatalogProducts}
+                      disabled={catalogLoading}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-400 hover:text-cyan-300 cursor-pointer"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${catalogLoading ? 'animate-spin' : ''}`} /> Recarregar Catálogo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setLines([
+                          ...lines,
+                          {
+                            productId: '',
+                            itemDescription: '',
+                            uomCode: 'UN',
+                            requestedQty: 1,
+                            unitPriceAoa: 0,
+                          },
+                        ])
+                      }
+                      className="inline-flex items-center gap-1 text-xs font-bold text-cyan-400 hover:text-cyan-300 cursor-pointer"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> Adicionar Linha
+                    </button>
+                  </div>
                 </div>
+
+                {catalogError && (
+                  <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-200">
+                    <span>{catalogError}</span>
+                    <button
+                      type="button"
+                      onClick={loadCatalogProducts}
+                      className="font-bold underline hover:text-white cursor-pointer"
+                    >
+                      Tentar novamente
+                    </button>
+                  </div>
+                )}
 
                 <div className="space-y-2.5">
                   {lines.map((line, idx) => (
@@ -657,16 +736,22 @@ export const DepartmentPurchaseBar: React.FC<DepartmentPurchaseBarProps> = ({
                     >
                       <div className="flex items-center gap-2">
                         <select
-                          value={line.productId}
+                          value={
+                            line.productId ||
+                            catalogOptions.find(
+                              (o) => !o.productId && o.name === line.itemDescription
+                            )?.key ||
+                            ''
+                          }
                           onChange={(e) => handleProductPick(idx, e.target.value)}
                           className="flex-1 rounded-lg border border-[#2A394C] bg-[#0B1119] px-2.5 py-1.5 text-xs text-white"
                         >
                           <option value="">
                             — Artigo fora do catálogo (digitar descrição abaixo) —
                           </option>
-                          {foundation?.products.map((p) => (
-                            <option key={p.id} value={String(p.id)}>
-                              [{p.sku}] {p.name} ({p.baseUom} · {formatAoa(p.averageUnitCostAoa)})
+                          {catalogOptions.map((opt) => (
+                            <option key={opt.key} value={opt.key}>
+                              [{opt.sku}] {opt.name} ({opt.uom} · {formatAoa(opt.cost)})
                             </option>
                           ))}
                         </select>
@@ -701,8 +786,12 @@ export const DepartmentPurchaseBar: React.FC<DepartmentPurchaseBarProps> = ({
                           required
                           value={line.requestedQty}
                           onChange={(e) => {
+                            const val = Number(e.target.value);
                             const next = [...lines];
-                            next[idx] = { ...next[idx], requestedQty: Number(e.target.value) };
+                            next[idx] = {
+                              ...next[idx],
+                              requestedQty: Number.isFinite(val) ? val : 0,
+                            };
                             setLines(next);
                           }}
                           placeholder="Qtd"
@@ -725,8 +814,12 @@ export const DepartmentPurchaseBar: React.FC<DepartmentPurchaseBarProps> = ({
                           step="any"
                           value={line.unitPriceAoa}
                           onChange={(e) => {
+                            const val = Number(e.target.value);
                             const next = [...lines];
-                            next[idx] = { ...next[idx], unitPriceAoa: Number(e.target.value) };
+                            next[idx] = {
+                              ...next[idx],
+                              unitPriceAoa: Number.isFinite(val) ? Math.max(0, val) : 0,
+                            };
                             setLines(next);
                           }}
                           placeholder="Preço est. Kz"

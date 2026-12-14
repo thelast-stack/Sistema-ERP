@@ -25,6 +25,9 @@ import { ensureWmsSeeded } from '../db/wmsSeed.ts';
 import { requireAuth, type AuthRequest } from '../middleware/auth.ts';
 import {
   convertUom,
+  roundWmsQty,
+  roundWmsVolume,
+  roundWmsWeight,
   toBaseUnit,
   type UomDefinition,
 } from '../services/wms/uomConverter.ts';
@@ -514,7 +517,7 @@ wmsRouter.post('/products/:id/uoms', async (req: AuthRequest, res: Response) => 
 wmsRouter.post('/uoms/convert', async (req: AuthRequest, res: Response) => {
   try {
     await resolveActor(req);
-    const { productId, qty, fromUom, toUom, strictTargetFractional = false } = req.body ?? {};
+    const { productId, qty, fromUom, toUom, strictTargetFractional = true } = req.body ?? {};
     const prodId = Number(productId);
     const quantity = Number(qty);
 
@@ -953,8 +956,8 @@ wmsRouter.post('/lpns', async (req: AuthRequest, res: Response) => {
           warehouseId: location.warehouseId,
           locationId: location.id,
           status: 'ARMAZENADO',
-          totalWeightKg: Number(lpnWeight.toFixed(3)),
-          totalVolumeM3: Number(lpnVolume.toFixed(5)),
+          totalWeightKg: roundWmsWeight(lpnWeight),
+          totalVolumeM3: roundWmsVolume(lpnVolume),
           costCenterId: costCenterId ? Number(costCenterId) : resolvedLines[0].costCenterId,
           createdBy: actor.name,
         })
@@ -1010,9 +1013,9 @@ wmsRouter.post('/lpns', async (req: AuthRequest, res: Response) => {
       await tx
         .update(wmsLocations)
         .set({
-          currentWeightKg: Number(runningWeight.toFixed(3)),
-          currentVolumeM3: Number(runningVolume.toFixed(5)),
-          currentUnits: Number(runningUnits.toFixed(3)),
+          currentWeightKg: roundWmsWeight(runningWeight),
+          currentVolumeM3: roundWmsVolume(runningVolume),
+          currentUnits: roundWmsQty(runningUnits),
         })
         .where(eq(wmsLocations.id, location.id));
 
@@ -1171,9 +1174,9 @@ wmsRouter.post('/lpns/:id/move', async (req: AuthRequest, res: Response) => {
           await tx
             .update(wmsLocations)
             .set({
-              currentWeightKg: Math.max(0, Number((fromLoc.currentWeightKg - lpn.totalWeightKg).toFixed(3))),
-              currentVolumeM3: Math.max(0, Number((fromLoc.currentVolumeM3 - lpn.totalVolumeM3).toFixed(5))),
-              currentUnits: Math.max(0, Number((fromLoc.currentUnits - movedUnits).toFixed(3))),
+              currentWeightKg: Math.max(0, roundWmsWeight(fromLoc.currentWeightKg - lpn.totalWeightKg)),
+              currentVolumeM3: Math.max(0, roundWmsVolume(fromLoc.currentVolumeM3 - lpn.totalVolumeM3)),
+              currentUnits: Math.max(0, roundWmsQty(fromLoc.currentUnits - movedUnits)),
             })
             .where(eq(wmsLocations.id, fromLocationId));
         }
@@ -1183,9 +1186,9 @@ wmsRouter.post('/lpns/:id/move', async (req: AuthRequest, res: Response) => {
       await tx
         .update(wmsLocations)
         .set({
-          currentWeightKg: Number(runningW.toFixed(3)),
-          currentVolumeM3: Number(runningV.toFixed(5)),
-          currentUnits: Number(runningU.toFixed(3)),
+          currentWeightKg: roundWmsWeight(runningW),
+          currentVolumeM3: roundWmsVolume(runningV),
+          currentUnits: roundWmsQty(runningU),
         })
         .where(eq(wmsLocations.id, targetLoc.id));
 

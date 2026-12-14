@@ -65,7 +65,9 @@ export class CashAdvanceService {
     this.listeners.forEach((cb) => {
       try {
         cb();
-      } catch {}
+      } catch (err) {
+        console.warn('Erro em listener do CashAdvanceService:', err);
+      }
     });
   }
 
@@ -427,7 +429,9 @@ export class CashAdvanceService {
     // Conciliar automaticamente as despesas de circulação associadas (A.4)
     try {
       await circulationExpenseService.reconcileByCashAdvanceOrder(orderId, advance.id);
-    } catch {}
+    } catch (err) {
+      console.warn('Aviso ao conciliar despesas de circulação pelo fundo de maneio:', err);
+    }
 
     return advance;
   }

@@ -158,7 +158,6 @@ export const WmsOutboundOpsPanel: React.FC<WmsOutboundOpsPanelProps> = ({
   }, []);
 
   const loadAll = useCallback(async () => {
-    if (!auth.currentUser) return;
     setLoading(true);
     setErrorMsg(null);
     try {
@@ -197,7 +196,7 @@ export const WmsOutboundOpsPanel: React.FC<WmsOutboundOpsPanelProps> = ({
   }, []);
 
   useEffect(() => {
-    if (authReady && fbUser) {
+    if (authReady) {
       loadAll();
     }
   }, [authReady, fbUser, loadAll]);
@@ -502,29 +501,38 @@ export const WmsOutboundOpsPanel: React.FC<WmsOutboundOpsPanelProps> = ({
     );
   }
 
-  if (!fbUser) {
+  if (!stage4 && loading) {
     return (
-      <div className="rounded-2xl border border-cyan-500/30 bg-[#0F1621] p-10 text-center space-y-4">
-        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-cyan-500/15 border border-cyan-500/30">
-          <Lock className="h-7 w-7 text-cyan-400" />
+      <div className="rounded-2xl border border-[#223042] bg-[#0F1621] p-10 text-center text-sm text-slate-400">
+        A carregar Operações Outbound, Ondas &amp; Picking...
+      </div>
+    );
+  }
+
+  if (!stage4 && errorMsg) {
+    return (
+      <div className="rounded-2xl border border-rose-500/30 bg-[#0F1621] p-10 text-center space-y-4">
+        <h3 className="text-lg font-bold text-white">Falha ao carregar Operações Outbound</h3>
+        <p className="text-xs text-rose-400">{errorMsg}</p>
+        <div className="flex items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={loadAll}
+            className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-5 py-2.5 text-sm font-bold text-slate-950 hover:bg-cyan-400 transition cursor-pointer"
+          >
+            <RefreshCw className="h-4 w-4" /> Tentar Novamente
+          </button>
+          {!fbUser && (
+            <button
+              type="button"
+              onClick={handleGoogleLogin}
+              disabled={signingIn}
+              className="inline-flex items-center gap-2 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-5 py-2.5 text-sm font-bold text-cyan-200 transition cursor-pointer"
+            >
+              <ShieldCheck className="h-4 w-4" /> {signingIn ? 'A autenticar...' : 'Ligar Conta Google'}
+            </button>
+          )}
         </div>
-        <h3 className="text-lg font-bold text-white">
-          Autenticação Obrigatória — Operações de Saída, Picking & Entregas (Etapa 4)
-        </h3>
-        <p className="text-sm text-slate-400 max-w-lg mx-auto">
-          Todas as reservas FEFO/FIFO, ondas de picking VOR, validações Poka-Yoke, assinaturas de
-          entrega e devoluções são registadas com rastreabilidade auditável por operador.
-        </p>
-        {errorMsg && <p className="text-xs text-rose-400">{errorMsg}</p>}
-        <button
-          type="button"
-          onClick={handleGoogleLogin}
-          disabled={signingIn}
-          className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-5 py-2.5 text-sm font-bold text-slate-950 hover:bg-cyan-400 transition disabled:opacity-50 cursor-pointer"
-        >
-          <ShieldCheck className="h-4 w-4" />
-          {signingIn ? 'A autenticar...' : 'Iniciar Sessão de Operador'}
-        </button>
       </div>
     );
   }
@@ -738,7 +746,23 @@ export const WmsOutboundOpsPanel: React.FC<WmsOutboundOpsPanelProps> = ({
 
           {/* Lista de Requisições */}
           <div className="space-y-3">
-            {(stage4?.requisitions ?? []).map((req) => {
+            {(stage4?.requisitions ?? []).length === 0 ? (
+              <div className="rounded-2xl border border-[#223042] bg-[#101722] p-10 text-center text-xs text-slate-400 space-y-3">
+                <PackageCheck className="h-7 w-7 text-cyan-400 mx-auto" />
+                <div className="text-sm font-bold text-white">Nenhuma requisição de saída registada</div>
+                <p className="max-w-md mx-auto">
+                  Crie uma requisição interna de oficina (OT), frota ou expedição externa para reservar stock FEFO/FIFO e formar ondas de picking.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowNewReqModal(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 px-4 py-2 text-xs font-bold text-slate-950 transition cursor-pointer"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>Nova Requisição</span>
+                </button>
+              </div>
+            ) : (stage4?.requisitions ?? []).map((req) => {
               const cc = req.costCenterId ? ccMap.get(req.costCenterId) : null;
               const canSelectForWave =
                 req.status === 'ABERTA' || req.status === 'RESERVADA';

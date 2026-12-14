@@ -25,6 +25,7 @@ export const GlobalProcurementBell: React.FC<GlobalProcurementBellProps> = ({
   const [notifications, setNotifications] = useState<WmsNotificationDto[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [open, setOpen] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -33,20 +34,19 @@ export const GlobalProcurementBell: React.FC<GlobalProcurementBellProps> = ({
   }, []);
 
   const fetchNotifications = async () => {
-    if (!auth.currentUser) return;
     try {
       const data = await wmsApiClient.getNotifications();
       setNotifications(data.notifications);
       setUnreadCount(data.unreadCount);
-    } catch {
-      // Silencioso antes da autenticação
+      setErrorMsg(null);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Não foi possível actualizar as notificações de compras.');
     }
   };
 
   useEffect(() => {
-    if (!user) return;
     fetchNotifications();
-    const timer = window.setInterval(fetchNotifications, 30000);
+    const timer = window.setInterval(fetchNotifications, 15000);
     const onUpdated = () => fetchNotifications();
     window.addEventListener('nexxus:procurement-updated', onUpdated);
     return () => {
@@ -65,7 +65,6 @@ export const GlobalProcurementBell: React.FC<GlobalProcurementBellProps> = ({
     return () => document.removeEventListener('mousedown', handleOutside);
   }, [open]);
 
-  if (!user) return null;
 
   const hasUnreadArrival = notifications.some(
     (n) => !n.isRead && n.severity === 'SUCCESS'
@@ -74,29 +73,97 @@ export const GlobalProcurementBell: React.FC<GlobalProcurementBellProps> = ({
     (n) => !n.isRead && n.severity === 'URGENT'
   );
 
+  const mapDeptToModule = (dept: string): [string, string?] | null => {
+    switch (dept) {
+      case 'ARMAZEM':
+        return ['armazem', 'operacoes_etapa3'];
+      case 'COMERCIAL':
+        return ['comercial'];
+      case 'OFICINA':
+        return ['manutencao'];
+      case 'FROTA':
+        return ['frota'];
+      case 'RH':
+        return ['rh'];
+      case 'OPERACOES':
+        return ['planeamento'];
+      default:
+        return null;
+    }
+  };
+
+  const getCurrentActorDept = (): string | null => {
+    try {
+      const raw = sessionStorage.getItem('nexxus_auth_user_v1');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as { role?: string; department?: string };
+      const key = `${parsed.role || ''} ${parsed.department || ''}`.toUpperCase();
+      if (key.includes('OFICINA') || key.includes('MANUT')) return 'OFICINA';
+      if (key.includes('FROTA')) return 'FROTA';
+      if (key.includes('RH') || key.includes('RECURSOS')) return 'RH';
+      if (key.includes('ARMAZEM') || key.includes('WMS')) return 'ARMAZEM';
+      if (key.includes('COMERCIAL')) return 'COMERCIAL';
+      if (key.includes('OPERAC') || key.includes('PLANEAM')) return 'OPERACOES';
+    } catch (err) {
+      console.warn('Aviso ao ler sessão de departamento em GlobalProcurementBell:', err);
+      return null;
+    }
+    return null;
+  };
+
   const handleNotificationClick = async (n: WmsNotificationDto) => {
     if (!n.isRead) {
       try {
         await wmsApiClient.markNotificationRead(n.id);
-      } catch {}
+        setNotifications((prev) =>
+          prev.map((item) => (item.id === n.id ? { ...item, isRead: true } : item))
+        );
+        setUnreadCount((c) => Math.max(0, c - 1));
+      } catch (err: any) {
+        setErrorMsg(err?.message || 'Erro ao marcar notificação como lida.');
+      }
     }
     setOpen(false);
 
-    if (n.severity === 'SUCCESS') {
-      onNavigateModule('armazem', 'operacoes_etapa3');
-    } else if (n.targetDepartments.includes('ARMAZEM') && !n.targetDepartments.includes('COMERCIAL')) {
-      onNavigateModule('armazem', 'operacoes_etapa3');
-    } else if (n.targetDepartments.includes('COMERCIAL')) {
-      onNavigateModule('comercial');
-    } else if (n.targetDepartments.includes('OFICINA')) {
-      onNavigateModule('manutencao');
-    } else if (n.targetDepartments.includes('FROTA')) {
-      onNavigateModule('frota');
-    } else if (n.targetDepartments.includes('RH')) {
-      onNavigateModule('rh');
-    } else {
-      onNavigateModule('comercial');
+    const titleLower = n.title.toLowerCase();
+    const actorDept = getCurrentActorDept();
+
+    // 1. Chegou ao Armazém / Ciclo Concluído -> encaminhar para o departamento do operador ou fila do armazém
+    if (titleLower.includes('chegou ao armazém') || titleLower.includes('ciclo concluído')) {
+      if (actorDept && n.targetDepartments.includes(actorDept)) {
+        const dest = mapDeptToModule(actorDept);
+        if (dest) {
+          onNavigateModule(dest[0], dest[1]);
+          return;
+        }
+      }
+      if (titleLower.includes('chegou ao armazém')) {
+        onNavigateModule('armazem', 'operacoes_etapa3');
+        return;
+      }
     }
+
+    // 2. Pago & Enviado / A Caminho do Armazém -> Doca do Armazém (Etapa 3)
+    if (titleLower.includes('armazém') && n.targetDepartments.includes('ARMAZEM')) {
+      onNavigateModule('armazem', 'operacoes_etapa3');
+      return;
+    }
+
+    // 3. Novo pedido ou recusa -> destino por prioridade de departamentos alvo
+    if (titleLower.includes('novo pedido') && n.targetDepartments.includes('COMERCIAL')) {
+      onNavigateModule('comercial');
+      return;
+    }
+
+    for (const dept of n.targetDepartments) {
+      const dest = mapDeptToModule(dept);
+      if (dest) {
+        onNavigateModule(dest[0], dest[1]);
+        return;
+      }
+    }
+
+    onNavigateModule('comercial');
   };
 
   const handleReadAll = async () => {
@@ -104,7 +171,10 @@ export const GlobalProcurementBell: React.FC<GlobalProcurementBellProps> = ({
       await wmsApiClient.markAllNotificationsRead();
       setUnreadCount(0);
       setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
-    } catch {}
+      setErrorMsg(null);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Não foi possível marcar todas as notificações como lidas.');
+    }
   };
 
   return (
@@ -162,6 +232,19 @@ export const GlobalProcurementBell: React.FC<GlobalProcurementBellProps> = ({
               </button>
             )}
           </div>
+
+          {errorMsg && (
+            <div className="flex items-center justify-between gap-2 border-b border-rose-500/30 bg-rose-500/10 px-4 py-2 text-[11px] text-rose-200">
+              <span>{errorMsg}</span>
+              <button
+                type="button"
+                onClick={fetchNotifications}
+                className="shrink-0 font-bold text-rose-100 underline cursor-pointer"
+              >
+                Tentar novamente
+              </button>
+            </div>
+          )}
 
           <div className="max-h-[420px] divide-y divide-[#1A2431] overflow-y-auto">
             {notifications.length === 0 ? (

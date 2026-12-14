@@ -19,6 +19,7 @@ import {
   Radio,
   Wrench,
   Calendar,
+  MessageSquare,
 } from 'lucide-react';
 import { Driver, TelemetryAlert, TransportOrder, Vehicle } from '../../types';
 import { orderService } from '../../services/orderService';
@@ -27,7 +28,6 @@ import { db } from '../../services/storage';
 import { TransportDocumentsModal } from '../modals/TransportDocumentsModal';
 import { CashAdvanceModal } from '../modals/CashAdvanceModal';
 import { printElement, downloadDocumentPdf } from '../../utils/printDocument';
-import { DepartmentPurchaseBar } from './wms/PurchaseRequestTracker';
 
 interface PlaneamentoStationProps {
   orders: TransportOrder[];
@@ -70,8 +70,11 @@ export const PlaneamentoStation: React.FC<PlaneamentoStationProps> = ({
   useEffect(() => {
     db.getTelemetryAlerts()
       .then((list) => setGpsAlerts(list || []))
-      .catch(() => {});
-  }, [vehicles, orders]);
+      .catch((err: any) => {
+        console.warn('Erro ao carregar alertas de telemetria GPS:', err);
+        showToast(`Aviso: não foi possível carregar alertas GPS (${err?.message || 'falha de ligação'}).`);
+      });
+  }, [vehicles, orders, showToast]);
 
   // Active Modals state
   const [docModalOrder, setDocModalOrder] = useState<TransportOrder | null>(null);
@@ -304,7 +307,23 @@ export const PlaneamentoStation: React.FC<PlaneamentoStationProps> = ({
 
   return (
     <div className="space-y-6">
-      <DepartmentPurchaseBar department="OPERACOES" showToast={showToast} />
+      <div className="rounded-xl border border-cyan-500/25 bg-[#101720] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span className="text-slate-300">
+          <strong className="text-cyan-300">Apoio Logístico &amp; Consumíveis:</strong> Solicite cintas, lonas e consumíveis ao Armazém Central no canal <span className="font-mono text-cyan-200">#armazem-pecas</span>.
+        </span>
+        <button
+          type="button"
+          onClick={() =>
+            window.dispatchEvent(
+              new CustomEvent('nexxus-open-messenger', { detail: { channel: 'armazem-pecas' } })
+            )
+          }
+          className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 px-3 py-1.5 font-bold text-cyan-300 cursor-pointer"
+        >
+          <MessageSquare className="h-3.5 w-3.5" />
+          <span>Solicitar ao Armazém</span>
+        </button>
+      </div>
       {/* Station Header & KPI Strip */}
       <div className="rounded-xl border border-[#26333F] bg-[#131C24] p-5 shadow-lg space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#26333F] pb-4">

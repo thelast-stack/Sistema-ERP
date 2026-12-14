@@ -379,9 +379,65 @@ class ClientService {
       throw new Error(`Cliente com ID ${id} não encontrado.`);
     }
 
+    const current = this.clients[idx];
+    const nextCode = (data.code !== undefined ? data.code : current.code).trim().toUpperCase();
+    const nextTaxId = (data.taxId !== undefined ? data.taxId : current.taxId).trim();
+    const cleanTaxId = nextTaxId.replace(/\s+/g, '');
+
+    if (!nextCode) {
+      throw new Error('O código interno do cliente é obrigatório.');
+    }
+    if (!cleanTaxId) {
+      throw new Error('O NIF / NIPC do cliente é obrigatório.');
+    }
+
+    const duplicateTax = this.clients.find(
+      (c) => c.id !== id && c.taxId.trim().replace(/\s+/g, '') === cleanTaxId
+    );
+    if (duplicateTax) {
+      throw new Error(
+        `Já existe outro cliente (${duplicateTax.name}) registado com o NIF ${nextTaxId}.`
+      );
+    }
+
+    const duplicateCode = this.clients.find(
+      (c) => c.id !== id && c.code.trim().toUpperCase() === nextCode
+    );
+    if (duplicateCode) {
+      throw new Error(
+        `Já existe outro cliente (${duplicateCode.name}) com o código ${nextCode}.`
+      );
+    }
+
+    const nextCredit =
+      data.creditLimitAoa !== undefined ? Number(data.creditLimitAoa) : current.creditLimitAoa;
+    if (!Number.isFinite(nextCredit) || nextCredit < 0) {
+      throw new Error('O limite de crédito não pode ser negativo.');
+    }
+
     const updated: ClientCustomer = {
-      ...this.clients[idx],
+      ...current,
       ...data,
+      code: nextCode,
+      name: (data.name !== undefined ? data.name : current.name).trim(),
+      tradeName: (data.tradeName !== undefined ? data.tradeName : current.tradeName || current.name).trim(),
+      taxId: nextTaxId,
+      email: (data.email !== undefined ? data.email : current.email).trim(),
+      phone: (data.phone !== undefined ? data.phone : current.phone).trim(),
+      province: (data.province !== undefined ? data.province : current.province).trim() || 'Luanda',
+      address: (data.address !== undefined ? data.address : current.address).trim(),
+      contactPerson: (data.contactPerson !== undefined ? data.contactPerson : current.contactPerson).trim(),
+      contactPersonPhone: (
+        data.contactPersonPhone !== undefined
+          ? data.contactPersonPhone
+          : current.contactPersonPhone || current.phone
+      ).trim(),
+      creditLimitAoa: nextCredit,
+      paymentTermsDays:
+        data.paymentTermsDays !== undefined
+          ? Math.max(0, Number(data.paymentTermsDays))
+          : current.paymentTermsDays,
+      notes: (data.notes !== undefined ? data.notes : current.notes || '').trim(),
       updatedAt: new Date().toISOString(),
     };
 
@@ -389,13 +445,32 @@ class ClientService {
     this.saveToStorage();
     this.notify();
 
-    // Sincronizar com Firestore
+    // Sincronizar com Firestore e Base de Dados Correlacionada
     try {
       await setDoc(doc(dbFirestore, 'clients', updated.id), JSON.parse(JSON.stringify(updated)), {
         merge: true,
       });
+      await correlatedDataService.saveRecord({
+        originModule: 'comercial',
+        originTab: 'Clientes_Corporativos',
+        recordType: 'cliente',
+        title: `${updated.name} (${updated.code})`,
+        data: updated,
+        author: {
+          id: 'user-comercial',
+          name: 'Gestão Comercial',
+          role: 'comercial',
+          origin_type: 'user',
+        },
+        customId: updated.id,
+        crossReference: {
+          client_name: updated.name,
+          client_tax_id: updated.taxId,
+          tags: ['cliente', updated.segment, updated.province],
+        },
+      });
     } catch (e) {
-      console.warn('Erro ao atualizar cliente no Firestore:', e);
+      console.warn('Erro ao atualizar cliente no Firestore/Correlated:', e);
     }
 
     return updated;

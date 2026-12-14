@@ -1436,10 +1436,14 @@ class EmployeeService {
               camExpiryDate: updatedEmp.driverDetails?.camExpiryDate || match.camExpiryDate,
               medicalExamExpiryDate:
                 updatedEmp.medicalExamExpiryDate || match.medicalExamExpiryDate,
-            }).catch(() => {});
+            }).catch((err) => {
+              console.warn('Aviso ao sincronizar motorista a partir de RH:', err);
+            });
           }
         })
-        .catch(() => {});
+        .catch((err) => {
+          console.warn('Aviso ao obter motoristas para sincronização RH:', err);
+        });
     }
 
     return updatedEmp;

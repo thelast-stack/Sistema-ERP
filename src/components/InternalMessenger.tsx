@@ -18,13 +18,9 @@ import {
   Paperclip,
   Tag,
   Radio,
-  Minimize2,
-  Maximize2,
-  Bell,
-  Sparkles,
-  Info,
+  Package,
 } from 'lucide-react';
-import { InternalMessage, NexxusUser, UserRole } from '../types';
+import { InternalMessage, NexxusUser } from '../types';
 import { messageService } from '../services/messageService';
 import { employeeService } from '../services/employeeService';
 import { fleetService } from '../services/fleetService';
@@ -42,8 +38,9 @@ interface InternalMessengerProps {
   } | null;
 }
 
-const CHANNELS = [
+export const CHANNELS = [
   { id: 'geral', label: 'Canal Geral (Todos)', desc: 'Comunicações abertas da transportadora', icon: Hash, badge: 'Empresa' },
+  { id: 'armazem-pecas', label: 'Armazém & Requisição de Peças', desc: 'Pedidos de peças, pneus, óleo e consumíveis ao Armazém', icon: Package, badge: 'Armazém' },
   { id: 'oficina', label: 'Oficina & CMMS', desc: 'Avarias mecânicas, peças e reparações', icon: Wrench, badge: 'CMMS' },
   { id: 'motoristas', label: 'Motoristas & Tráfego', desc: 'Avisos de rotas, abastecimento e estrada', icon: Truck, badge: 'Frota' },
   { id: 'operacoes', label: 'Operações & Despacho', desc: 'Coordenação de cargas e clientes', icon: Radio, badge: 'Despacho' },
@@ -80,6 +77,8 @@ export const InternalMessenger: React.FC<InternalMessengerProps> = ({
     label: string;
   } | null>(initialContextRef || null);
   const [mobileView, setMobileView] = useState<'list' | 'chat'>(initialRecipientId || initialChannel ? 'chat' : 'list');
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -88,7 +87,12 @@ export const InternalMessenger: React.FC<InternalMessengerProps> = ({
   useEffect(() => {
     const list = employeeService.getAll();
     setEmployees(list);
-    fleetService.getVehicles().then(setVehicles).catch(() => {});
+    fleetService
+      .getVehicles()
+      .then(setVehicles)
+      .catch((err) => {
+        console.warn('Aviso ao carregar viaturas para contexto do chat interno:', err);
+      });
   }, [isOpen]);
 
   // Subscrever às mensagens em tempo real
@@ -220,7 +224,9 @@ export const InternalMessenger: React.FC<InternalMessengerProps> = ({
   // Envio de mensagem
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!messageText.trim()) return;
+    if (!messageText.trim() || sending) return;
+    setSendError(null);
+    setSending(true);
 
     try {
       if (activeTab === 'direct') {
@@ -231,7 +237,7 @@ export const InternalMessenger: React.FC<InternalMessengerProps> = ({
           employees[0];
 
         if (!targetRecipient) {
-          alert('Por favor selecione um colega na lista para iniciar a conversa.');
+          setSendError('Por favor selecione um colega na lista para iniciar a conversa.');
           return;
         }
 
@@ -284,7 +290,9 @@ export const InternalMessenger: React.FC<InternalMessengerProps> = ({
         textareaRef.current?.focus();
       }, 50);
     } catch (err: any) {
-      alert(`Erro ao enviar mensagem: ${err.message}`);
+      setSendError(`Erro ao enviar mensagem: ${err?.message || 'falha inesperada'}`);
+    } finally {
+      setSending(false);
     }
   };
 
@@ -661,8 +669,21 @@ export const InternalMessenger: React.FC<InternalMessengerProps> = ({
 
             {/* Formulário de Envio */}
             <form onSubmit={handleSendMessage} className="p-3 bg-[#131C27] border-t border-[#22303E] space-y-2 shrink-0">
+              {sendError && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-[11px] text-rose-200">
+                  <span>{sendError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setSendError(null)}
+                    className="font-bold text-rose-300 hover:text-white cursor-pointer"
+                  >
+                    Fechar
+                  </button>
+                </div>
+              )}
+
               {/* Opções Rápidas: Prioridade & Anexo Operacional */}
-              <div className="flex items-center justify-between text-[11px]">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                 <div className="flex items-center gap-2">
                   <span className="text-slate-400 text-[10px]">Prioridade:</span>
                   <button
@@ -690,6 +711,19 @@ export const InternalMessenger: React.FC<InternalMessengerProps> = ({
                 </div>
 
                 <div className="flex items-center gap-2">
+                  {activeTab === 'channels' && selectedChannel === 'armazem-pecas' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setMessageText(
+                          '[PEDIDO INTERNO DE PEÇAS AO ARMAZÉM]\n• Artigo / Peça:\n• Quantidade:\n• Viatura / OT:\n• Observações:'
+                        )
+                      }
+                      className="rounded border border-cyan-500/40 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-bold text-cyan-300 hover:bg-cyan-500/20 cursor-pointer"
+                    >
+                      + Modelo Pedido de Peças
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setShowAttachContext(!showAttachContext)}
@@ -750,7 +784,7 @@ export const InternalMessenger: React.FC<InternalMessengerProps> = ({
 
                 <button
                   type="submit"
-                  disabled={!messageText.trim()}
+                  disabled={!messageText.trim() || sending}
                   className="px-4 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold rounded-xl flex items-center justify-center gap-1.5 transition cursor-pointer shadow-lg shadow-emerald-950 shrink-0"
                 >
                   <Send className="h-4 w-4" />

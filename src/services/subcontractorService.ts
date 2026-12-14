@@ -112,7 +112,11 @@ class SubcontractorService {
 
   private notify() {
     this.listeners.forEach((cb) => {
-      try { cb(); } catch {}
+      try {
+        cb();
+      } catch (err) {
+        console.warn('Erro em listener do SubcontractorService:', err);
+      }
     });
   }
 
@@ -125,7 +129,8 @@ class SubcontractorService {
       const payRaw = localStorage.getItem(PAYABLES_KEY);
       this.payables = payRaw ? JSON.parse(payRaw) : [...INITIAL_SUBCONTRACTOR_PAYABLES];
       if (!payRaw) this.savePayables();
-    } catch {
+    } catch (err) {
+      console.warn('Aviso ao carregar subcontratados do localStorage:', err);
       this.partners = [...INITIAL_SUBCONTRACTOR_PARTNERS];
       this.payables = [...INITIAL_SUBCONTRACTOR_PAYABLES];
     }
@@ -134,13 +139,17 @@ class SubcontractorService {
   private savePartners() {
     try {
       localStorage.setItem(PARTNERS_KEY, JSON.stringify(this.partners));
-    } catch {}
+    } catch (err) {
+      console.warn('Aviso ao guardar parceiros subcontratados no localStorage:', err);
+    }
   }
 
   private savePayables() {
     try {
       localStorage.setItem(PAYABLES_KEY, JSON.stringify(this.payables));
-    } catch {}
+    } catch (err) {
+      console.warn('Aviso ao guardar títulos Back-to-Back no localStorage:', err);
+    }
   }
 
   private async initFirestoreSync() {
@@ -196,7 +205,9 @@ class SubcontractorService {
     this.notify();
     try {
       await setDoc(doc(dbFirestore, 'subcontractors', partner.id), JSON.parse(JSON.stringify(partner)), { merge: true });
-    } catch {}
+    } catch (err) {
+      console.warn('Aviso ao sincronizar subcontratado no Firestore:', err);
+    }
     return partner;
   }
 
@@ -245,7 +256,9 @@ class SubcontractorService {
     this.notify();
     try {
       await setDoc(doc(dbFirestore, 'subcontractorPayables', record.id), JSON.parse(JSON.stringify(record)), { merge: true });
-    } catch {}
+    } catch (err) {
+      console.warn('Aviso ao sincronizar obrigação Back-to-Back no Firestore:', err);
+    }
     return record;
   }
 
@@ -274,7 +287,9 @@ class SubcontractorService {
         unlockedCount++;
         try {
           await setDoc(doc(dbFirestore, 'subcontractorPayables', updated.id), JSON.parse(JSON.stringify(updated)), { merge: true });
-        } catch {}
+        } catch (err) {
+          console.warn('Aviso ao sincronizar desbloqueio Back-to-Back no Firestore:', err);
+        }
       }
     }
 
@@ -299,7 +314,9 @@ class SubcontractorService {
     this.notify();
     try {
       await setDoc(doc(dbFirestore, 'subcontractorPayables', updated.id), JSON.parse(JSON.stringify(updated)), { merge: true });
-    } catch {}
+    } catch (err) {
+      console.warn('Aviso ao sincronizar liberação manual Back-to-Back no Firestore:', err);
+    }
     return updated;
   }
 
@@ -325,7 +342,9 @@ class SubcontractorService {
     this.notify();
     try {
       await setDoc(doc(dbFirestore, 'subcontractorPayables', updated.id), JSON.parse(JSON.stringify(updated)), { merge: true });
-    } catch {}
+    } catch (err) {
+      console.warn('Aviso ao sincronizar pagamento a subcontratado no Firestore:', err);
+    }
     return updated;
   }
 }

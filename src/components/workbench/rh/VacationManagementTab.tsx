@@ -39,6 +39,7 @@ export const VacationManagementTab: React.FC<VacationManagementTabProps> = ({
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [selectedVacationForPrint, setSelectedVacationForPrint] = useState<VacationRecord | null>(null);
   const [showNewVacationModal, setShowNewVacationModal] = useState(false);
+  const [pendingDeleteVacation, setPendingDeleteVacation] = useState<{ id: string; name: string } | null>(null);
 
   // Form State for new Vacation
   const [newEmpId, setNewEmpId] = useState(employees[0]?.id || '');
@@ -112,11 +113,15 @@ export const VacationManagementTab: React.FC<VacationManagementTabProps> = ({
   };
 
   const handleDelete = (id: string, name: string) => {
-    if (window.confirm(`Tem a certeza que deseja eliminar o agendamento de férias de ${name}?`)) {
-      hrManagementService.deleteVacation(id);
-      onRefresh();
-      showToast(`Registo de férias eliminado.`);
-    }
+    setPendingDeleteVacation({ id, name });
+  };
+
+  const confirmDeleteVacation = () => {
+    if (!pendingDeleteVacation) return;
+    hrManagementService.deleteVacation(pendingDeleteVacation.id);
+    onRefresh();
+    showToast(`Registo de férias de ${pendingDeleteVacation.name} eliminado.`);
+    setPendingDeleteVacation(null);
   };
 
   return (
@@ -588,6 +593,42 @@ export const VacationManagementTab: React.FC<VacationManagementTabProps> = ({
             if (ok) showToast('✓ PDF da Guia de Férias descarregado com sucesso!');
           }}
         />
+      )}
+
+      {/* MODAL: CONFIRMAR ELIMINAÇÃO DE FÉRIAS */}
+      {pendingDeleteVacation && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md rounded-2xl border border-rose-500/40 bg-[#131C24] p-6 shadow-2xl space-y-4 font-sans text-xs text-slate-200">
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-400 shrink-0">
+                <AlertCircle className="h-5 w-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold text-white">Confirmar Eliminação de Férias</h3>
+                <p className="text-slate-300 leading-relaxed">
+                  Tem a certeza que deseja eliminar o agendamento de férias de{' '}
+                  <strong className="text-white">{pendingDeleteVacation.name}</strong>?
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-[#26333F]">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteVacation(null)}
+                className="px-4 py-2 rounded-lg bg-[#182430] hover:bg-[#202E3D] text-slate-300 font-semibold transition cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteVacation}
+                className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold transition cursor-pointer"
+              >
+                Eliminar Registo
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
     </div>

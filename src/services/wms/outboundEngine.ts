@@ -8,6 +8,7 @@
  */
 
 import { sortBalancesByRotation, type AllocationBalanceCandidate } from './inboundEngine.ts';
+import { roundWmsQty, WMS_QTY_EPSILON } from './uomConverter.ts';
 
 export type WmsPriority = 'VOR_URGENTE' | 'ALTA' | 'NORMAL' | 'BAIXA';
 export type WmsWaveStrategy = 'DISCRETO' | 'CLUSTER' | 'BATCH' | 'ZONA';
@@ -85,10 +86,10 @@ export function planStockAllocation(params: {
   let remaining = target;
 
   for (const bal of combined) {
-    if (remaining <= 1e-6) break;
-    if (bal.availableQty <= 0) continue;
+    if (remaining <= WMS_QTY_EPSILON) break;
+    if (bal.availableQty <= WMS_QTY_EPSILON) continue;
 
-    const take = Math.min(remaining, bal.availableQty);
+    const take = roundWmsQty(Math.min(remaining, bal.availableQty));
     allocations.push({
       balanceId: bal.balanceId,
       locationId: bal.locationId,
@@ -96,14 +97,14 @@ export function planStockAllocation(params: {
       lotId: bal.lotId,
       routeSequence: bal.routeSequence,
       zoneCode: bal.zoneCode,
-      allocatedQtyBase: Number(take.toFixed(4)),
+      allocatedQtyBase: take,
       unitCostAoa: bal.unitCostAoa,
     });
-    remaining = Number((remaining - take).toFixed(4));
+    remaining = roundWmsQty(remaining - take);
   }
 
-  const totalAllocatedBase = Number((target - remaining).toFixed(4));
-  const shortageQtyBase = Math.max(0, Number(remaining.toFixed(4)));
+  const totalAllocatedBase = roundWmsQty(target - remaining);
+  const shortageQtyBase = Math.max(0, roundWmsQty(remaining));
 
   return {
     allocations,

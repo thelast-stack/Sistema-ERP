@@ -111,7 +111,7 @@ async function ensureProcurementSeeded(actorUid: string, actorName: string): Pro
         const toner = prodBySku.get('ESC-TONER-HP58X');
         const pneu = prodBySku.get('MEC-PNEU-315-80R225');
         const autoSueco = supByCode.get('FORN-AUTOSUECO') || suppliers[0];
-        const papelaria = supByCode.get('FORN-MULTIPAPEL') || suppliers[0];
+        const papelaria = supByCode.get('FORN-PAPELARIA-LDA') || suppliers[0];
 
         // 1. Oficina / CMMS — SOLICITADO (VOR Urgente, pronto para o Comercial aprovar e pagar)
         if (filtro && rolamento) {
@@ -570,7 +570,8 @@ wmsProcurementRouter.post('/requests/:id/review', async (req: AuthRequest, res: 
         .select()
         .from(wmsPurchaseRequests)
         .where(eq(wmsPurchaseRequests.id, id))
-        .limit(1);
+        .limit(1)
+        .for('update');
 
       if (!pr) throw new Error('Pedido de compra não encontrado.');
       if (['RECEBIDO_NO_ARMAZEM', 'ENTREGUE_AO_SOLICITANTE', 'REJEITADO'].includes(pr.status)) {
@@ -591,7 +592,9 @@ wmsProcurementRouter.post('/requests/:id/review', async (req: AuthRequest, res: 
       const existingLines = await tx
         .select()
         .from(wmsPurchaseRequestLines)
-        .where(eq(wmsPurchaseRequestLines.purchaseRequestId, pr.id));
+        .where(eq(wmsPurchaseRequestLines.purchaseRequestId, pr.id))
+        .orderBy(wmsPurchaseRequestLines.id)
+        .for('update');
 
       let newTotal = 0;
       const updatesMap = new Map<number, { approvedQty?: number; unitPriceAoa?: number }>();
@@ -699,7 +702,8 @@ wmsProcurementRouter.post('/requests/:id/pay-and-send', async (req: AuthRequest,
         .select()
         .from(wmsPurchaseRequests)
         .where(eq(wmsPurchaseRequests.id, id))
-        .limit(1);
+        .limit(1)
+        .for('update');
 
       if (!pr) throw new Error('Pedido de compra não encontrado.');
       if (['AGUARDANDO_CHEGADA', 'RECEBIDO_NO_ARMAZEM', 'ENTREGUE_AO_SOLICITANTE'].includes(pr.status)) {
@@ -709,15 +713,17 @@ wmsProcurementRouter.post('/requests/:id/pay-and-send', async (req: AuthRequest,
       const [warehouse] = await tx.select().from(wmsWarehouses).limit(1);
       if (!warehouse) throw new Error('Armazém principal não encontrado.');
 
-      const [allSuppliers, allProducts, allProductUoms, allCategories, reqLines] = await Promise.all([
+      const reqLines = await tx
+        .select()
+        .from(wmsPurchaseRequestLines)
+        .where(eq(wmsPurchaseRequestLines.purchaseRequestId, pr.id))
+        .orderBy(wmsPurchaseRequestLines.id)
+        .for('update');
+      const [allSuppliers, allProducts, allProductUoms, allCategories] = await Promise.all([
         tx.select().from(wmsSuppliers),
         tx.select().from(wmsProducts),
         tx.select().from(wmsProductUoms),
         tx.select().from(wmsCategories),
-        tx
-          .select()
-          .from(wmsPurchaseRequestLines)
-          .where(eq(wmsPurchaseRequestLines.purchaseRequestId, pr.id)),
       ]);
 
       const chosenSupplier =
@@ -738,7 +744,10 @@ wmsProcurementRouter.post('/requests/:id/pay-and-send', async (req: AuthRequest,
         uomsByProd.set(u.productId, list);
       }
 
-      const defaultCategory = allCategories.find((c) => c.code === 'GERAL') || allCategories[0];
+      const defaultCategory =
+        allCategories.find((c) => c.code === 'ARTIGOS_GERAIS') ||
+        allCategories.find((c) => c.code === 'GERAL') ||
+        allCategories[0];
 
       const amount =
         Number(paidAmountAoa) > 0
@@ -782,7 +791,8 @@ wmsProcurementRouter.post('/requests/:id/pay-and-send', async (req: AuthRequest,
               description: `Artigo criado automaticamente via Pedido de Compra ${pr.prNumber} (${pr.department}).`,
               categoryId: defaultCategory.id,
               baseUom: line.uomCode || 'UN',
-              compatibilityClassCode: defaultCategory.defaultCompatibilityClassCode || 'GERAL',
+              compatibilityClassCode:
+                defaultCategory.defaultCompatibilityClassCode || 'GERAL_COMPATIVEL',
               allowedStructureTypesJson: JSON.stringify(['ESTANTE_PICKING', 'ESTANTE_SELECTIVA', 'CHAO']),
               compatibleModelsJson: JSON.stringify([]),
               defaultCostCenterId: pr.costCenterId,
@@ -934,7 +944,8 @@ wmsProcurementRouter.post(
           .select()
           .from(wmsPurchaseRequests)
           .where(eq(wmsPurchaseRequests.id, id))
-          .limit(1);
+          .limit(1)
+          .for('update');
 
         if (!pr) throw new Error('Pedido de compra não encontrado.');
         if (pr.status === 'RECEBIDO_NO_ARMAZEM' || pr.status === 'ENTREGUE_AO_SOLICITANTE') {
@@ -956,30 +967,34 @@ wmsProcurementRouter.post(
           .select()
           .from(wmsReceipts)
           .where(eq(wmsReceipts.id, pr.linkedReceiptId))
-          .limit(1);
+          .limit(1)
+          .for('update');
 
         const receiptLines = receipt
           ? await tx
               .select()
               .from(wmsReceiptLines)
               .where(eq(wmsReceiptLines.receiptId, receipt.id))
+              .orderBy(wmsReceiptLines.id)
+              .for('update')
           : [];
 
-        const [
-          locations,
-          zones,
-          compatClasses,
-          compatRules,
-          products,
-          allBalances,
-        ] = await Promise.all([
-          tx.select().from(wmsLocations),
+        const [zones, compatClasses, compatRules, products] = await Promise.all([
           tx.select().from(wmsZones),
           tx.select().from(wmsCompatibilityClasses),
           tx.select().from(wmsCompatibilityRules),
           tx.select().from(wmsProducts),
-          tx.select().from(wmsInventoryBalances),
         ]);
+        const locations = await tx
+          .select()
+          .from(wmsLocations)
+          .orderBy(wmsLocations.id)
+          .for('update');
+        const allBalances = await tx
+          .select()
+          .from(wmsInventoryBalances)
+          .orderBy(wmsInventoryBalances.id)
+          .for('update');
 
         const prodMap = new Map(products.map((p) => [p.id, p]));
         const dockLocation =
@@ -1013,12 +1028,16 @@ wmsProcurementRouter.post(
             productId: b.productId,
             sku: p?.sku ?? 'SKU',
             name: p?.name ?? 'Artigo',
-            compatibilityClassCode: p?.compatibilityClassCode ?? 'GERAL',
+            compatibilityClassCode: p?.compatibilityClassCode ?? 'GERAL_COMPATIVEL',
             stockStatus: b.stockStatus,
             physicalQty: b.physicalQty,
           });
           balancesByLoc.set(b.locationId, list);
         }
+
+        let addedDockWeight = 0;
+        let addedDockVolume = 0;
+        let addedDockUnits = 0;
 
         // Dar entrada física nas linhas da recepção ainda pendentes (LPN + Saldo + Ledger + Tarefa Putaway)
         for (const rLine of receiptLines) {
@@ -1135,6 +1154,12 @@ wmsProcurementRouter.post(
             status: 'PENDENTE',
           });
 
+          const lineWeight = Number((receivedBase * product.unitWeightKg).toFixed(3));
+          const lineVolume = Number((receivedBase * product.volumeM3).toFixed(5));
+          addedDockWeight += lineWeight;
+          addedDockVolume += lineVolume;
+          addedDockUnits += receivedBase;
+
           await tx
             .update(wmsReceiptLines)
             .set({
@@ -1147,6 +1172,17 @@ wmsProcurementRouter.post(
               confirmedAt: new Date(),
             })
             .where(eq(wmsReceiptLines.id, rLine.id));
+        }
+
+        if (dockLocation && (addedDockUnits > 0 || addedDockWeight > 0 || addedDockVolume > 0)) {
+          await tx
+            .update(wmsLocations)
+            .set({
+              currentWeightKg: Number((dockLocation.currentWeightKg + addedDockWeight).toFixed(3)),
+              currentVolumeM3: Number((dockLocation.currentVolumeM3 + addedDockVolume).toFixed(5)),
+              currentUnits: Number((dockLocation.currentUnits + addedDockUnits).toFixed(4)),
+            })
+            .where(eq(wmsLocations.id, dockLocation.id));
         }
 
         if (receipt && receipt.status !== 'CONCLUIDA') {
@@ -1302,7 +1338,8 @@ wmsProcurementRouter.post('/requests/:id/deliver', async (req: AuthRequest, res:
         .select()
         .from(wmsPurchaseRequests)
         .where(eq(wmsPurchaseRequests.id, id))
-        .limit(1);
+        .limit(1)
+        .for('update');
       if (!pr) throw new Error('Pedido não encontrado.');
 
       const receiver = String(deliveredToName || pr.requesterName || actor.name).trim();
@@ -1356,7 +1393,8 @@ wmsProcurementRouter.post('/requests/:id/reject', async (req: AuthRequest, res: 
         .select()
         .from(wmsPurchaseRequests)
         .where(eq(wmsPurchaseRequests.id, id))
-        .limit(1);
+        .limit(1)
+        .for('update');
       if (!pr) throw new Error('Pedido não encontrado.');
 
       const cleanReason = String(reason || 'Rejeitado na análise comercial.').trim();

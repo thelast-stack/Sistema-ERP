@@ -48,6 +48,9 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
   const [subcontractors, setSubcontractors] = useState<SubcontractorPartner[]>(() =>
     subcontractorService.getPartners()
   );
+  const [registeredClients, setRegisteredClients] = useState<ClientCustomer[]>(() =>
+    clientService.getAll()
+  );
 
   useEffect(() => {
     const unsubBilling = billingService.subscribe(() => {
@@ -59,10 +62,14 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
     const unsubSubs = subcontractorService.subscribe(() => {
       setSubcontractors(subcontractorService.getPartners());
     });
+    const unsubClients = clientService.subscribe(() => {
+      setRegisteredClients(clientService.getAll());
+    });
     return () => {
       unsubBilling();
       unsubRoutes();
       unsubSubs();
+      unsubClients();
     };
   }, []);
 
@@ -77,6 +84,8 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
   const [destinationCity, setDestinationCity] = useState('Huambo (Zona Industrial)');
   const [cargoDescription, setCargoDescription] = useState('Equipamentos e Mercadorias Diversas');
   const [creating, setCreating] = useState(false);
+  const [approvingOrderId, setApprovingOrderId] = useState<string | null>(null);
+  const [savingRoute, setSavingRoute] = useState(false);
 
   // Opção A additions in Simulator
   const [selectedRouteId, setSelectedRouteId] = useState<string>('');
@@ -110,8 +119,6 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
     expectedConsumptionL100km: 35.0,
     notes: '',
   });
-
-  const registeredClients = clientService.getAll();
 
   const clientMatchingRoutes = routes.filter(
     (r) => r.isActive && (!clientTaxId || r.clientTaxId === clientTaxId.trim())
@@ -178,6 +185,36 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
   const operationalCostBenchmark = useSubcontractor ? subcontractorCostAoa : distanceKm * 622;
 
   const handleCreateOrder = async () => {
+    if (creating) return;
+    if (!clientName.trim() || !clientTaxId.trim()) {
+      showToast('Indique o nome e o NIF do cliente antes de gerar a cotação.');
+      return;
+    }
+    if (!originCity.trim() || !destinationCity.trim()) {
+      showToast('Indique a cidade de origem e o destino do transporte.');
+      return;
+    }
+    if (!Number.isFinite(distanceKm) || distanceKm <= 0) {
+      showToast('A distância (km) deve ser superior a zero.');
+      return;
+    }
+    if (!Number.isFinite(cargoWeightTon) || cargoWeightTon <= 0) {
+      showToast('O peso da carga (ton) deve ser superior a zero.');
+      return;
+    }
+    if (
+      secondContainerFeeAoa < 0 ||
+      driverBonusAoa < 0 ||
+      expectedConsumptionL100km <= 0 ||
+      (useSubcontractor && subcontractorCostAoa < 0)
+    ) {
+      showToast('Verifique os valores numéricos: não são permitidos valores negativos ou meta de consumo nula.');
+      return;
+    }
+    if (useSubcontractor && !selectedSubcontractorId) {
+      showToast('Seleccione um parceiro subcontratado válido.');
+      return;
+    }
     setCreating(true);
     try {
       const subPartner = useSubcontractor
@@ -185,12 +222,12 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
         : undefined;
 
       await orderService.createOrder({
-        clientName,
-        clientTaxId,
-        originCity,
-        destinationCity,
+        clientName: clientName.trim(),
+        clientTaxId: clientTaxId.trim(),
+        originCity: originCity.trim(),
+        destinationCity: destinationCity.trim(),
         distanceKm,
-        cargoDescription,
+        cargoDescription: cargoDescription.trim() || 'Mercadoria Geral',
         cargoWeightTon,
         cargoType,
         routeId: selectedRouteId || undefined,
@@ -218,12 +255,16 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
   };
 
   const handleApproveOrder = async (orderId: string) => {
+    if (approvingOrderId) return;
+    setApprovingOrderId(orderId);
     try {
       await orderService.updateOrderStatus(orderId, 'pago');
       onRefresh();
       showToast(`Pedido ${orderId} aprovado comercialmente e transferido para a fila de Planeamento!`);
     } catch (err: any) {
       showToast(`Erro ao aprovar pedido: ${err.message}`);
+    } finally {
+      setApprovingOrderId(null);
     }
   };
 
@@ -271,31 +312,56 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
 
   const handleSaveRoute = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!routeForm.originCity.trim() || !routeForm.destinationCity.trim()) {
-      showToast('Indique a origem e o destino da rota.');
+    if (savingRoute) return;
+    if (!routeForm.routeCode.trim() || !routeForm.originCity.trim() || !routeForm.destinationCity.trim()) {
+      showToast('Indique o código, a origem e o destino da rota.');
       return;
     }
-    await routePricingService.saveRoute({
-      id: editingRoute?.id,
-      routeCode: routeForm.routeCode,
-      clientTaxId: routeForm.clientTaxId,
-      clientName: routeForm.clientName,
-      originCity: routeForm.originCity,
-      destinationCity: routeForm.destinationCity,
-      distanceKm: Number(routeForm.distanceKm),
-      cargoType: routeForm.cargoType,
-      cargoDescription: routeForm.cargoDescription,
-      defaultFreightAoa: Number(routeForm.defaultFreightAoa),
-      internalDriverBonusAoa: Number(routeForm.internalDriverBonusAoa),
-      supportsSecondContainer20ft: routeForm.supportsSecondContainer20ft,
-      secondContainerSurchargeAoa: Number(routeForm.secondContainerSurchargeAoa),
-      expectedConsumptionL100km: Number(routeForm.expectedConsumptionL100km),
-      isActive: true,
-      notes: routeForm.notes,
-    });
-    setShowRouteModal(false);
-    setEditingRoute(null);
-    showToast(`Rota contratual ${routeForm.routeCode} guardada na Tabela de Fretes.`);
+    const dist = Number(routeForm.distanceKm);
+    const freight = Number(routeForm.defaultFreightAoa);
+    const bonus = Number(routeForm.internalDriverBonusAoa);
+    const cons = Number(routeForm.expectedConsumptionL100km);
+    const surcharge = Number(routeForm.secondContainerSurchargeAoa);
+    if (!Number.isFinite(dist) || dist <= 0) {
+      showToast('A distância da rota deve ser superior a zero km.');
+      return;
+    }
+    if (!Number.isFinite(freight) || freight < 0 || !Number.isFinite(bonus) || bonus < 0 || !Number.isFinite(surcharge) || surcharge < 0) {
+      showToast('Tarifas e prémios da rota não podem ser negativos.');
+      return;
+    }
+    if (!Number.isFinite(cons) || cons <= 0) {
+      showToast('A meta de consumo (L/100km) deve ser superior a zero.');
+      return;
+    }
+    setSavingRoute(true);
+    try {
+      await routePricingService.saveRoute({
+        id: editingRoute?.id,
+        routeCode: routeForm.routeCode.trim(),
+        clientTaxId: routeForm.clientTaxId,
+        clientName: routeForm.clientName,
+        originCity: routeForm.originCity.trim(),
+        destinationCity: routeForm.destinationCity.trim(),
+        distanceKm: dist,
+        cargoType: routeForm.cargoType,
+        cargoDescription: routeForm.cargoDescription,
+        defaultFreightAoa: freight,
+        internalDriverBonusAoa: bonus,
+        supportsSecondContainer20ft: routeForm.supportsSecondContainer20ft,
+        secondContainerSurchargeAoa: surcharge,
+        expectedConsumptionL100km: cons,
+        isActive: true,
+        notes: routeForm.notes,
+      });
+      setShowRouteModal(false);
+      setEditingRoute(null);
+      showToast(`Rota contratual ${routeForm.routeCode} guardada na Tabela de Fretes.`);
+    } catch (err: any) {
+      showToast(`Erro ao guardar rota: ${err?.message || 'falha inesperada'}`);
+    } finally {
+      setSavingRoute(false);
+    }
   };
 
   return (
@@ -538,8 +604,12 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
                   <label className="text-slate-400 block mb-1">Distância (km)</label>
                   <input
                     type="number"
+                    min={1}
                     value={distanceKm}
-                    onChange={(e) => setDistanceKm(Math.max(1, Number(e.target.value)))}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setDistanceKm(Number.isFinite(val) ? Math.max(1, val) : 1);
+                    }}
                     className="w-full rounded border border-[#26333F] bg-[#0B1119] px-3 py-2 text-white font-mono focus:border-[#5B8FBF] focus:outline-none"
                   />
                 </div>
@@ -547,9 +617,13 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
                   <label className="text-slate-400 block mb-1">Peso Carga (Ton)</label>
                   <input
                     type="number"
+                    min={0.5}
                     step="0.5"
                     value={cargoWeightTon}
-                    onChange={(e) => setCargoWeightTon(Math.max(0.5, Number(e.target.value)))}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setCargoWeightTon(Number.isFinite(val) ? Math.max(0.5, val) : 0.5);
+                    }}
                     className="w-full rounded border border-[#26333F] bg-[#0B1119] px-3 py-2 text-white font-mono focus:border-[#5B8FBF] focus:outline-none"
                   />
                 </div>
@@ -613,9 +687,13 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
                       </label>
                       <input
                         type="number"
+                        min={0}
                         step="50000"
                         value={secondContainerFeeAoa}
-                        onChange={(e) => setSecondContainerFeeAoa(Math.max(0, Number(e.target.value)))}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          setSecondContainerFeeAoa(Number.isFinite(val) ? Math.max(0, val) : 0);
+                        }}
                         className="w-full rounded border border-sky-500/40 bg-[#0B1119] px-2.5 py-1.5 text-sky-300 font-mono font-bold focus:outline-none"
                       />
                     </div>
@@ -627,9 +705,13 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
                         </label>
                         <input
                           type="number"
+                          min={0}
                           step="5000"
                           value={driverBonusAoa}
-                          onChange={(e) => setDriverBonusAoa(Math.max(0, Number(e.target.value)))}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            setDriverBonusAoa(Number.isFinite(val) ? Math.max(0, val) : 0);
+                          }}
                           className="w-full rounded border border-[#26333F] bg-[#0B1119] px-2 py-1 text-emerald-300 font-mono focus:outline-none"
                         />
                       </div>
@@ -639,11 +721,13 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
                         </label>
                         <input
                           type="number"
+                          min={10}
                           step="0.5"
                           value={expectedConsumptionL100km}
-                          onChange={(e) =>
-                            setExpectedConsumptionL100km(Math.max(10, Number(e.target.value)))
-                          }
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            setExpectedConsumptionL100km(Number.isFinite(val) ? Math.max(10, val) : 10);
+                          }}
                           className="w-full rounded border border-[#26333F] bg-[#0B1119] px-2 py-1 text-amber-300 font-mono focus:outline-none"
                         />
                       </div>
@@ -689,11 +773,13 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
                         </span>
                         <input
                           type="number"
+                          min={0}
                           step="50000"
                           value={subcontractorCostAoa}
-                          onChange={(e) =>
-                            setSubcontractorCostAoa(Math.max(0, Number(e.target.value)))
-                          }
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            setSubcontractorCostAoa(Number.isFinite(val) ? Math.max(0, val) : 0);
+                          }}
                           className="w-full rounded border border-[#26333F] bg-[#0B1119] px-2 py-1 text-purple-300 font-mono font-bold focus:outline-none"
                         />
                       </div>
@@ -856,7 +942,7 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
               <button
                 onClick={handleCreateOrder}
                 disabled={creating}
-                className="mt-4 w-full rounded-lg bg-[#5B8FBF] hover:bg-[#4A7CA9] py-2.5 font-bold text-white text-xs transition flex items-center justify-center gap-2 cursor-pointer shadow-lg"
+                className="mt-4 w-full rounded-lg bg-[#5B8FBF] hover:bg-[#4A7CA9] py-2.5 font-bold text-white text-xs transition flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer shadow-lg"
               >
                 <PlusCircle className="h-4 w-4" />
                 <span>{creating ? 'A gerar...' : 'Criar Cotação & Enviar para Proforma'}</span>
@@ -904,7 +990,28 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#26333F] bg-[#0B1119]">
-                  {routes.map((r) => (
+                  {routes.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="p-10 text-center font-sans text-xs text-slate-400">
+                        <div className="space-y-3">
+                          <RouteIcon className="h-6 w-6 text-amber-400 mx-auto" />
+                          <div className="text-sm font-bold text-white">Nenhuma rota contratual cadastrada</div>
+                          <p className="max-w-md mx-auto">
+                            Cadastre corredores habituais por cliente para aplicar tarifas pré-negociadas directamente no simulador de fretes.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={handleOpenNewRoute}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-[#5B8FBF] hover:bg-[#4A7CA9] px-3.5 py-2 text-xs font-bold text-white cursor-pointer"
+                          >
+                            <Plus className="h-4 w-4" />
+                            <span>Nova Rota Contratual</span>
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ) : (
+                    routes.map((r) => (
                     <tr key={r.id} className="hover:bg-[#182430]/70 transition">
                       <td className="p-3 font-bold text-amber-300">{r.routeCode}</td>
                       <td className="p-3 font-sans">
@@ -960,7 +1067,8 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -1007,7 +1115,20 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#26333F]">
-                {orders.map((ord) => (
+                {orders.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="p-10 text-center font-sans text-xs text-slate-400">
+                      <div className="space-y-2">
+                        <FileSpreadsheet className="h-6 w-6 text-[#5B8FBF] mx-auto" />
+                        <div className="text-sm font-bold text-white">Nenhum pedido ou cotação registada na esteira</div>
+                        <p className="max-w-md mx-auto">
+                          Preencha o simulador de fretes acima e clique em <strong>Criar Cotação &amp; Enviar para Proforma</strong> para iniciar um novo pedido.
+                        </p>
+                      </div>
+                    </td>
+                  </tr>
+                ) : (
+                  orders.map((ord) => (
                   <tr key={ord.id} className="hover:bg-[#182430]/60 transition">
                     <td className="p-3 font-bold text-white">
                       <div>{ord.trackingCode}</div>
@@ -1077,11 +1198,14 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
                         <div className="flex items-center justify-end gap-1.5">
                           <button
                             type="button"
+                            disabled={approvingOrderId === ord.id}
                             onClick={() => handleApproveOrder(ord.id)}
-                            className="rounded bg-emerald-500 hover:bg-emerald-400 px-2.5 py-1 text-[11px] font-bold text-slate-950 transition cursor-pointer shadow-sm flex items-center gap-1"
+                            className="rounded bg-emerald-500 hover:bg-emerald-400 px-2.5 py-1 text-[11px] font-bold text-slate-950 transition disabled:opacity-50 cursor-pointer shadow-sm flex items-center gap-1"
                           >
                             <CheckCircle className="h-3 w-3" />
-                            <span>Aprovar p/ Operações</span>
+                            <span>
+                              {approvingOrderId === ord.id ? 'A aprovar...' : 'Aprovar p/ Operações'}
+                            </span>
                           </button>
                           <button
                             type="button"
@@ -1106,7 +1230,7 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
                       )}
                     </td>
                   </tr>
-                ))}
+                )))}
               </tbody>
             </table>
           </div>
@@ -1194,8 +1318,13 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
                   <label className="text-slate-400 block mb-1">Distância (km)</label>
                   <input
                     type="number"
+                    min={1}
+                    required
                     value={routeForm.distanceKm}
-                    onChange={(e) => setRouteForm({ ...routeForm, distanceKm: Number(e.target.value) })}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setRouteForm({ ...routeForm, distanceKm: Number.isFinite(val) ? Math.max(1, val) : 1 });
+                    }}
                     className="w-full rounded border border-[#26333F] bg-[#0B1119] px-3 py-2 text-white font-mono"
                   />
                 </div>
@@ -1203,11 +1332,17 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
                   <label className="text-slate-400 block mb-1">Frete Base (Kz)</label>
                   <input
                     type="number"
+                    min={0}
                     step="25000"
+                    required
                     value={routeForm.defaultFreightAoa}
-                    onChange={(e) =>
-                      setRouteForm({ ...routeForm, defaultFreightAoa: Number(e.target.value) })
-                    }
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setRouteForm({
+                        ...routeForm,
+                        defaultFreightAoa: Number.isFinite(val) ? Math.max(0, val) : 0,
+                      });
+                    }}
                     className="w-full rounded border border-[#26333F] bg-[#0B1119] px-3 py-2 text-emerald-300 font-mono font-bold"
                   />
                 </div>
@@ -1215,11 +1350,16 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
                   <label className="text-slate-400 block mb-1">Prémio Mot. (Kz)</label>
                   <input
                     type="number"
+                    min={0}
                     step="5000"
                     value={routeForm.internalDriverBonusAoa}
-                    onChange={(e) =>
-                      setRouteForm({ ...routeForm, internalDriverBonusAoa: Number(e.target.value) })
-                    }
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setRouteForm({
+                        ...routeForm,
+                        internalDriverBonusAoa: Number.isFinite(val) ? Math.max(0, val) : 0,
+                      });
+                    }}
                     className="w-full rounded border border-[#26333F] bg-[#0B1119] px-3 py-2 text-purple-300 font-mono"
                   />
                 </div>
@@ -1227,14 +1367,17 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
                   <label className="text-slate-400 block mb-1">Meta L/100km</label>
                   <input
                     type="number"
+                    min={10}
                     step="0.5"
+                    required
                     value={routeForm.expectedConsumptionL100km}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
                       setRouteForm({
                         ...routeForm,
-                        expectedConsumptionL100km: Number(e.target.value),
-                      })
-                    }
+                        expectedConsumptionL100km: Number.isFinite(val) ? Math.max(10, val) : 10,
+                      });
+                    }}
                     className="w-full rounded border border-[#26333F] bg-[#0B1119] px-3 py-2 text-amber-300 font-mono"
                   />
                 </div>
@@ -1256,14 +1399,16 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
                     <label className="text-slate-400 block mb-1">Adicional 2.º Contentor (Kz)</label>
                     <input
                       type="number"
+                      min={0}
                       step="25000"
                       value={routeForm.secondContainerSurchargeAoa}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
                         setRouteForm({
                           ...routeForm,
-                          secondContainerSurchargeAoa: Number(e.target.value),
-                        })
-                      }
+                          secondContainerSurchargeAoa: Number.isFinite(val) ? Math.max(0, val) : 0,
+                        });
+                      }}
                       className="w-full rounded border border-[#26333F] bg-[#0B1119] px-3 py-1.5 text-sky-300 font-mono"
                     />
                   </div>
@@ -1280,9 +1425,10 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="rounded-lg bg-[#5B8FBF] hover:bg-[#4A7CA9] px-5 py-2 text-white font-bold cursor-pointer"
+                  disabled={savingRoute}
+                  className="rounded-lg bg-[#5B8FBF] hover:bg-[#4A7CA9] px-5 py-2 text-white font-bold disabled:opacity-50 cursor-pointer"
                 >
-                  Guardar Rota
+                  {savingRoute ? 'A guardar...' : 'Guardar Rota'}
                 </button>
               </div>
             </form>

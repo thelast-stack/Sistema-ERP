@@ -90,6 +90,11 @@ export const DossierAndMedicineTab: React.FC<DossierAndMedicineTabProps> = ({
   const [discMeasure, setDiscMeasure] = useState<DisciplinaryAction['measureType']>('CENSURA_REGISTADA');
   const [discDeadlineDays, setDiscDeadlineDays] = useState(8);
   const [discInstructor, setDiscInstructor] = useState('Dra. Nair Cassoma (RH-001)');
+  const [pendingDeleteItem, setPendingDeleteItem] = useState<{
+    type: 'medical' | 'disciplinary';
+    id: string;
+    label: string;
+  } | null>(null);
 
   const activeEmp = employees.find((e) => e.id === selectedEmpId) || employees[0];
   const selectedMedEmp = employees.find((e) => e.id === medEmpId) || employees[0];
@@ -188,19 +193,33 @@ export const DossierAndMedicineTab: React.FC<DossierAndMedicineTabProps> = ({
   };
 
   const handleDeleteMedical = (id: string) => {
-    if (window.confirm('Eliminar registo de exame médico?')) {
-      hrManagementService.deleteMedicalRecord(id);
-      onRefresh();
-      showToast('Exame médico eliminado.');
-    }
+    setPendingDeleteItem({
+      type: 'medical',
+      id,
+      label: `registo de exame médico (${id})`,
+    });
   };
 
   const handleDeleteDisciplinary = (id: string) => {
-    if (window.confirm('Eliminar registo disciplinar?')) {
-      hrManagementService.deleteDisciplinaryAction(id);
+    setPendingDeleteItem({
+      type: 'disciplinary',
+      id,
+      label: `processo disciplinar (${id})`,
+    });
+  };
+
+  const confirmDeleteItem = () => {
+    if (!pendingDeleteItem) return;
+    if (pendingDeleteItem.type === 'medical') {
+      hrManagementService.deleteMedicalRecord(pendingDeleteItem.id);
+      onRefresh();
+      showToast('Exame médico eliminado.');
+    } else {
+      hrManagementService.deleteDisciplinaryAction(pendingDeleteItem.id);
       onRefresh();
       showToast('Registo disciplinar eliminado.');
     }
+    setPendingDeleteItem(null);
   };
 
   // Seniority, supervisor and sector for active employee
@@ -1233,6 +1252,41 @@ export const DossierAndMedicineTab: React.FC<DossierAndMedicineTabProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: CONFIRMAR ELIMINAÇÃO */}
+      {pendingDeleteItem && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md rounded-2xl border border-rose-500/40 bg-[#131C24] p-6 shadow-2xl space-y-4 font-sans text-xs text-slate-200">
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-400 shrink-0">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold text-white">Confirmar Eliminação</h3>
+                <p className="text-slate-300 leading-relaxed">
+                  Tem a certeza que deseja eliminar o <strong className="text-white">{pendingDeleteItem.label}</strong>? Esta acção não pode ser desfeita.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-[#26333F]">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteItem(null)}
+                className="px-4 py-2 rounded-lg bg-[#182430] hover:bg-[#202E3D] text-slate-300 font-semibold transition cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteItem}
+                className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold transition cursor-pointer"
+              >
+                Eliminar
+              </button>
+            </div>
           </div>
         </div>
       )}

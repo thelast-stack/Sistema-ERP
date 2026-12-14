@@ -67,7 +67,6 @@ export const WmsAnalyticsMobilePanel: React.FC<WmsAnalyticsMobilePanelProps> = (
   }, []);
 
   const loadAll = useCallback(async () => {
-    if (!auth.currentUser) return;
     setLoading(true);
     setErrorMsg(null);
     try {
@@ -87,7 +86,7 @@ export const WmsAnalyticsMobilePanel: React.FC<WmsAnalyticsMobilePanelProps> = (
   }, []);
 
   useEffect(() => {
-    if (authReady && fbUser) {
+    if (authReady) {
       loadAll();
     }
   }, [authReady, fbUser, loadAll]);
@@ -194,29 +193,38 @@ export const WmsAnalyticsMobilePanel: React.FC<WmsAnalyticsMobilePanelProps> = (
     );
   }
 
-  if (!fbUser) {
+  if (!executive && loading) {
     return (
-      <div className="rounded-xl border border-cyan-500/30 bg-[#0F1621] p-10 text-center space-y-4">
-        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-cyan-500/15 border border-cyan-500/30">
-          <Lock className="h-6 w-6 text-cyan-400" />
+      <div className="rounded-xl border border-[#223042] bg-[#0F1621] p-10 text-center text-sm text-slate-400">
+        A carregar KPIs Executivos &amp; Terminal Móvel...
+      </div>
+    );
+  }
+
+  if (!executive && errorMsg) {
+    return (
+      <div className="rounded-xl border border-rose-500/30 bg-[#0F1621] p-10 text-center space-y-4">
+        <h3 className="text-lg font-semibold text-white">Falha ao carregar Analytics WMS</h3>
+        <p className="text-xs text-rose-400">{errorMsg}</p>
+        <div className="flex items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={loadAll}
+            className="inline-flex items-center gap-2 rounded-lg bg-cyan-500 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-cyan-400 transition cursor-pointer"
+          >
+            <RefreshCw className="h-4 w-4" /> Tentar Novamente
+          </button>
+          {!fbUser && (
+            <button
+              type="button"
+              onClick={handleGoogleLogin}
+              disabled={signingIn}
+              className="inline-flex items-center gap-2 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-5 py-2.5 text-sm font-semibold text-cyan-200 transition cursor-pointer"
+            >
+              <ShieldCheck className="h-4 w-4" /> {signingIn ? 'A autenticar...' : 'Ligar Conta Google'}
+            </button>
+          )}
         </div>
-        <h3 className="text-lg font-semibold text-white">
-          Autenticação Obrigatória — Inteligência Executiva, Terminal Móvel & Auditoria
-        </h3>
-        <p className="text-sm text-slate-400 max-w-lg mx-auto">
-          Inicie sessão para aceder aos indicadores consolidados do armazém, operar o terminal
-          móvel de scanner, exportar relatórios contabilísticos e correr a validação automatizada.
-        </p>
-        {errorMsg && <p className="text-xs text-rose-400">{errorMsg}</p>}
-        <button
-          type="button"
-          onClick={handleGoogleLogin}
-          disabled={signingIn}
-          className="inline-flex items-center gap-2 rounded-lg bg-cyan-500 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-cyan-400 transition disabled:opacity-50 cursor-pointer"
-        >
-          <ShieldCheck className="h-4 w-4" />
-          {signingIn ? 'A autenticar...' : 'Iniciar Sessão de Operador'}
-        </button>
       </div>
     );
   }

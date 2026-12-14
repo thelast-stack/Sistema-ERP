@@ -55,7 +55,6 @@ import { VacationManagementTab } from './rh/VacationManagementTab';
 import { DossierAndMedicineTab } from './rh/DossierAndMedicineTab';
 import { EmployeeDossierModal } from './rh/EmployeeDossierModal';
 import { printElement, downloadDocumentPdf } from '../../utils/printDocument';
-import { DepartmentPurchaseBar } from './wms/PurchaseRequestTracker';
 
 export type RHStationTab =
   | 'MOTORISTAS_COMPLIANCE'
@@ -211,8 +210,9 @@ export const RHStation: React.FC<RHStationProps> = ({
       if (pay.length > 0 && !selectedPayroll) {
         setSelectedPayroll(pay[0]);
       }
-    } catch (e) {
+    } catch (e: any) {
       console.error('Failed to load HR data:', e);
+      showToast(`Erro ao carregar assiduidade e folhas salariais: ${e?.message || 'falha inesperada'}`);
     }
   };
 
@@ -528,7 +528,23 @@ Data de Emissão: ${new Date().toLocaleString('pt-AO')}
 
   return (
     <div className="space-y-6">
-      <DepartmentPurchaseBar department="RH" showToast={showToast} />
+      <div className="rounded-xl border border-cyan-500/25 bg-[#101720] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span className="text-slate-300">
+          <strong className="text-cyan-300">Requisições de EPI, Fardamento &amp; Economato:</strong> Solicite ao Armazém Central no canal <span className="font-mono text-cyan-200">#armazem-pecas</span> antes de iniciar compras externas.
+        </span>
+        <button
+          type="button"
+          onClick={() =>
+            window.dispatchEvent(
+              new CustomEvent('nexxus-open-messenger', { detail: { channel: 'armazem-pecas' } })
+            )
+          }
+          className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 px-3 py-1.5 font-bold text-cyan-300 cursor-pointer"
+        >
+          <MessageSquare className="h-3.5 w-3.5" />
+          <span>Solicitar Material ao Armazém</span>
+        </button>
+      </div>
       {/* Enterprise HR Header */}
       <div className="rounded-xl border border-[#222731] bg-[#12151B] p-5 shadow-sm">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#1E232B] pb-4">

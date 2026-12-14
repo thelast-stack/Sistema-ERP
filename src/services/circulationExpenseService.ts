@@ -343,7 +343,9 @@ class CirculationExpenseService {
           await setDoc(doc(dbFirestore, 'circulationExpenses', exp.id), JSON.parse(JSON.stringify(exp)), {
             merge: true,
           });
-        } catch {}
+        } catch (err) {
+          console.warn(`Aviso ao conciliar despesa de circulação ${exp.id} no Firestore:`, err);
+        }
       }
     }
     if (count > 0) {

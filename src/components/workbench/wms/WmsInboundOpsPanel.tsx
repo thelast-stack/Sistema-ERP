@@ -70,6 +70,7 @@ export const WmsInboundOpsPanel: React.FC<WmsInboundOpsPanelProps> = ({
   const [purchaseRequests, setPurchaseRequests] = useState<WmsPurchaseRequestDto[]>([]);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [procurementWarning, setProcurementWarning] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<Stage3View>('recepcao_cega');
 
   // Modal Entrada por Encomenda Paga pelo Comercial (Factura + Requisição + Aviso Global)
@@ -125,6 +126,7 @@ export const WmsInboundOpsPanel: React.FC<WmsInboundOpsPanelProps> = ({
 
   // Contagem Cíclica inline inputs
   const [ccCounts, setCcCounts] = useState<Record<number, string>>({});
+  const [busyAction, setBusyAction] = useState<string | null>(null);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (u) => {
@@ -135,18 +137,30 @@ export const WmsInboundOpsPanel: React.FC<WmsInboundOpsPanelProps> = ({
   }, []);
 
   const loadAll = useCallback(async () => {
-    if (!auth.currentUser) return;
     setLoading(true);
     setErrorMsg(null);
+    setProcurementWarning(null);
     try {
-      const [fData, s3Data, procData] = await Promise.all([
+      const [fData, s3Data, procRes] = await Promise.all([
         wmsApiClient.getFoundation(),
         wmsApiClient.getStage3(),
-        wmsApiClient.getPurchaseRequests().catch(() => null),
+        wmsApiClient
+          .getPurchaseRequests()
+          .then((data) => ({ data, error: null as string | null }))
+          .catch((procErr: any) => ({
+            data: null,
+            error: String(
+              procErr?.message || 'Não foi possível sincronizar encomendas pagas pelo Comercial.'
+            ),
+          })),
       ]);
       setFoundation(fData);
       setStage3(s3Data);
-      if (procData) setPurchaseRequests(procData.requests);
+      if (procRes.data) {
+        setPurchaseRequests(procRes.data.requests);
+      } else if (procRes.error) {
+        setProcurementWarning(procRes.error);
+      }
 
       if (fData.suppliers.length > 0) {
         setNewReceipt((prev) =>
@@ -174,10 +188,16 @@ export const WmsInboundOpsPanel: React.FC<WmsInboundOpsPanelProps> = ({
 
   useEffect(() => {
     const onUpdated = () => {
-      if (auth.currentUser) loadAll();
+      loadAll();
     };
+    const timer = window.setInterval(() => {
+      loadAll();
+    }, 15000);
     window.addEventListener('nexxus:procurement-updated', onUpdated);
-    return () => window.removeEventListener('nexxus:procurement-updated', onUpdated);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('nexxus:procurement-updated', onUpdated);
+    };
   }, [loadAll]);
 
   const paidAwaitingArrival = useMemo(
@@ -216,6 +236,9 @@ export const WmsInboundOpsPanel: React.FC<WmsInboundOpsPanelProps> = ({
   };
 
   const handleHandoverToRequester = async (pr: WmsPurchaseRequestDto) => {
+    const actionKey = `handover:${pr.id}`;
+    if (busyAction === actionKey) return;
+    setBusyAction(actionKey);
     try {
       await wmsApiClient.deliverPurchaseRequest(pr.id, {
         deliveredToName: pr.requesterName,
@@ -224,17 +247,16 @@ export const WmsInboundOpsPanel: React.FC<WmsInboundOpsPanelProps> = ({
       await loadAll();
     } catch (err: any) {
       showToast(err?.message || 'Erro ao confirmar entrega ao solicitante.');
+    } finally {
+      setBusyAction(null);
     }
   };
 
   useEffect(() => {
-    if (fbUser) {
+    if (authReady) {
       loadAll();
-    } else {
-      setFoundation(null);
-      setStage3(null);
     }
-  }, [fbUser, loadAll]);
+  }, [authReady, fbUser, loadAll]);
 
   const productMap = useMemo(
     () => new Map((foundation?.products || []).map((p) => [p.id, p])),
@@ -291,6 +313,8 @@ export const WmsInboundOpsPanel: React.FC<WmsInboundOpsPanelProps> = ({
 
   const handleCreateReceipt = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busyAction === 'create-receipt') return;
+    setBusyAction('create-receipt');
     try {
       await wmsApiClient.createReceipt({
         poNumber: newReceipt.poNumber,
@@ -311,13 +335,16 @@ export const WmsInboundOpsPanel: React.FC<WmsInboundOpsPanelProps> = ({
       await loadAll();
     } catch (err: any) {
       showToast(err?.message || 'Erro ao criar ordem de recepção.');
+    } finally {
+      setBusyAction(null);
     }
   };
 
   const handleConfirmBlindLine = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!confirmingTarget) return;
+    if (!confirmingTarget || busyAction === 'confirm-line') return;
     setConfirmError(null);
+    setBusyAction('confirm-line');
     try {
       const res = await wmsApiClient.confirmReceiptLine(
         confirmingTarget.receipt.id,
@@ -346,13 +373,16 @@ export const WmsInboundOpsPanel: React.FC<WmsInboundOpsPanelProps> = ({
       await loadAll();
     } catch (err: any) {
       setConfirmError(err?.message || 'Erro ao confirmar conferência da linha.');
+    } finally {
+      setBusyAction(null);
     }
   };
 
   const handleCompletePutaway = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activePutaway) return;
+    if (!activePutaway || busyAction === 'complete-putaway') return;
     setPutawayError(null);
+    setBusyAction('complete-putaway');
     try {
       await wmsApiClient.completePutawayTask(activePutaway.id, {
         targetLocationId: putawayTargetLocId,
@@ -366,10 +396,15 @@ export const WmsInboundOpsPanel: React.FC<WmsInboundOpsPanelProps> = ({
       await loadAll();
     } catch (err: any) {
       setPutawayError(err?.message || 'Putaway bloqueado pelas regras WMS.');
+    } finally {
+      setBusyAction(null);
     }
   };
 
   const handleChangeStockStatus = async (balanceId: number, newStatus: string) => {
+    const actionKey = `status:${balanceId}`;
+    if (busyAction === actionKey) return;
+    setBusyAction(actionKey);
     try {
       await wmsApiClient.changeStockStatus({
         balanceId,
@@ -380,10 +415,14 @@ export const WmsInboundOpsPanel: React.FC<WmsInboundOpsPanelProps> = ({
       await loadAll();
     } catch (err: any) {
       showToast(err?.message || 'Erro ao alterar estado de stock.');
+    } finally {
+      setBusyAction(null);
     }
   };
 
   const handleScanReplenishment = async () => {
+    if (busyAction === 'scan-rep') return;
+    setBusyAction('scan-rep');
     try {
       const res = await wmsApiClient.scanReplenishment();
       if (res.createdCount > 0) {
@@ -394,13 +433,16 @@ export const WmsInboundOpsPanel: React.FC<WmsInboundOpsPanelProps> = ({
       await loadAll();
     } catch (err: any) {
       showToast(err?.message || 'Falha na varredura de reposição.');
+    } finally {
+      setBusyAction(null);
     }
   };
 
   const handleCompleteRep = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeRep) return;
+    if (!activeRep || busyAction === 'complete-rep') return;
     setRepError(null);
+    setBusyAction('complete-rep');
     try {
       await wmsApiClient.completeReplenishmentTask(activeRep.id, {
         checkDigit: repCheckDigit.trim(),
@@ -411,12 +453,17 @@ export const WmsInboundOpsPanel: React.FC<WmsInboundOpsPanelProps> = ({
       await loadAll();
     } catch (err: any) {
       setRepError(err?.message || 'Erro ao concluir tarefa de reposição.');
+    } finally {
+      setBusyAction(null);
     }
   };
 
   const handleResolveCycleCount = async (ccId: number, fallbackQty: number) => {
+    const actionKey = `cc:${ccId}`;
+    if (busyAction === actionKey) return;
     const raw = ccCounts[ccId];
     const counted = raw !== undefined && raw !== '' ? Number(raw) : fallbackQty;
+    setBusyAction(actionKey);
     try {
       await wmsApiClient.resolveCycleCount(ccId, {
         countedQtyBase: counted,
@@ -426,6 +473,8 @@ export const WmsInboundOpsPanel: React.FC<WmsInboundOpsPanelProps> = ({
       await loadAll();
     } catch (err: any) {
       showToast(err?.message || 'Erro ao resolver contagem cíclica.');
+    } finally {
+      setBusyAction(null);
     }
   };
 
@@ -437,29 +486,38 @@ export const WmsInboundOpsPanel: React.FC<WmsInboundOpsPanelProps> = ({
     );
   }
 
-  if (!fbUser) {
+  if (!stage3 && loading) {
     return (
-      <div className="rounded-2xl border border-cyan-500/30 bg-[#101720] p-8 shadow-xl max-w-2xl mx-auto text-center space-y-5">
-        <div className="mx-auto w-14 h-14 rounded-2xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center">
-          <Lock className="h-7 w-7 text-cyan-400" />
+      <div className="rounded-2xl border border-[#1E2A38] bg-[#101720] p-10 text-center text-xs text-slate-400">
+        A carregar Recepção Cega, Putaway &amp; Lotes FEFO...
+      </div>
+    );
+  }
+
+  if (!stage3 && errorMsg) {
+    return (
+      <div className="rounded-2xl border border-rose-500/30 bg-[#101720] p-8 shadow-xl max-w-2xl mx-auto text-center space-y-4">
+        <h2 className="text-base font-bold text-white">Falha ao carregar Operações Inbound</h2>
+        <p className="text-xs text-rose-300">{errorMsg}</p>
+        <div className="flex items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={loadAll}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs cursor-pointer"
+          >
+            <RefreshCw className="h-3.5 w-3.5" /> Tentar Novamente
+          </button>
+          {!fbUser && (
+            <button
+              type="button"
+              onClick={handleGoogleSignIn}
+              disabled={signingIn}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-cyan-500/40 bg-cyan-500/10 text-cyan-200 font-bold text-xs cursor-pointer"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" /> {signingIn ? 'A autenticar...' : 'Ligar Conta Google'}
+            </button>
+          )}
         </div>
-        <div className="space-y-2">
-          <h2 className="text-xl font-black text-white">
-            Activar Sessão Segura — Operações de Entrada, Putaway &amp; FEFO
-          </h2>
-          <p className="text-xs text-slate-400 max-w-lg mx-auto">
-            Inicie sessão com a sua conta Google para executar conferência cega na doca, putaway dirigido com Poka-Yoke, controlo de lotes/validade e reposição preventiva.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={handleGoogleSignIn}
-          disabled={signingIn}
-          className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs cursor-pointer"
-        >
-          <ShieldCheck className="h-4 w-4" />
-          <span>{signingIn ? 'A autenticar...' : 'Iniciar Sessão com Conta Google'}</span>
-        </button>
       </div>
     );
   }
@@ -595,6 +653,22 @@ export const WmsInboundOpsPanel: React.FC<WmsInboundOpsPanelProps> = ({
         </div>
       )}
 
+      {procurementWarning && (
+        <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+            <span>{procurementWarning}</span>
+          </div>
+          <button
+            type="button"
+            onClick={loadAll}
+            className="rounded px-2.5 py-1 bg-amber-500/20 font-bold text-amber-100 hover:bg-amber-500/30 cursor-pointer"
+          >
+            Recarregar
+          </button>
+        </div>
+      )}
+
       {/* =====================================================================
           SUB-VIEW 1: RECEPÇÃO CEGA (BLIND RECEIVING) + ENCOMENDAS PAGAS PELO COMERCIAL
           ===================================================================== */}
@@ -697,18 +771,36 @@ export const WmsInboundOpsPanel: React.FC<WmsInboundOpsPanelProps> = ({
                   </div>
                   <button
                     type="button"
+                    disabled={busyAction === `handover:${pr.id}`}
                     onClick={() => handleHandoverToRequester(pr)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 px-3 py-1.5 text-xs font-bold text-slate-950 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 px-3 py-1.5 text-xs font-bold text-slate-950 disabled:opacity-50 cursor-pointer"
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" />
-                    Confirmar Entrega ao Solicitante
+                    {busyAction === `handover:${pr.id}` ? 'A entregar...' : 'Confirmar Entrega ao Solicitante'}
                   </button>
                 </div>
               ))}
             </div>
           )}
 
-          {stage3.receipts.map((rec) => {
+          {stage3.receipts.length === 0 ? (
+            <div className="rounded-xl border border-[#223042] bg-[#101720] p-10 text-center text-xs text-slate-400 space-y-3">
+              <ClipboardCheck className="h-7 w-7 text-emerald-400 mx-auto" />
+              <div className="text-sm font-bold text-white">Nenhuma ordem de recepção registada</div>
+              <p className="max-w-md mx-auto">
+                Crie uma ordem de recepção cega para conferir entregas na doca ou confirme acima uma encomenda paga pelo Comercial.
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowNewReceiptModal(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-4 py-2 text-xs font-bold text-slate-950 transition cursor-pointer"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Criar Ordem de Recepção</span>
+              </button>
+            </div>
+          ) : (
+            stage3.receipts.map((rec) => {
             const sup = supplierMap.get(rec.supplierId);
             return (
               <div
@@ -853,7 +945,8 @@ export const WmsInboundOpsPanel: React.FC<WmsInboundOpsPanelProps> = ({
                 </div>
               </div>
             );
-          })}
+            })
+          )}
         </div>
       )}
 
@@ -1033,7 +1126,29 @@ export const WmsInboundOpsPanel: React.FC<WmsInboundOpsPanelProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1C2634] text-slate-300">
-                  {filteredBalances.map((b) => {
+                  {filteredBalances.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-10 px-4 text-center font-sans text-xs text-slate-400">
+                        <div className="space-y-2">
+                          <div className="text-white font-semibold">
+                            {statusFilter === 'TODOS'
+                              ? 'Nenhum saldo físico registado em armazém.'
+                              : `Nenhum saldo encontrado no estado "${statusFilter}".`}
+                          </div>
+                          {statusFilter !== 'TODOS' && (
+                            <button
+                              type="button"
+                              onClick={() => setStatusFilter('TODOS')}
+                              className="inline-flex items-center rounded-lg bg-cyan-500/15 border border-cyan-500/30 px-3 py-1.5 text-[11px] font-bold text-cyan-300 hover:bg-cyan-500/25 cursor-pointer"
+                            >
+                              Mostrar Todos os Estados
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredBalances.map((b) => {
                     const prod = productMap.get(b.productId);
                     const loc = locationMap.get(b.locationId);
                     const lpn = b.lpnId ? lpnMap.get(b.lpnId) : null;
@@ -1097,24 +1212,27 @@ export const WmsInboundOpsPanel: React.FC<WmsInboundOpsPanelProps> = ({
                             {b.stockStatus !== 'DISPONIVEL' ? (
                               <button
                                 type="button"
+                                disabled={busyAction === `status:${b.id}`}
                                 onClick={() => handleChangeStockStatus(b.id, 'DISPONIVEL')}
-                                className="px-2 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-[10.5px] font-bold cursor-pointer"
+                                className="px-2 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-[10.5px] font-bold disabled:opacity-50 cursor-pointer"
                               >
-                                Libertar
+                                {busyAction === `status:${b.id}` ? 'A actualizar...' : 'Libertar'}
                               </button>
                             ) : (
                               <>
                                 <button
                                   type="button"
+                                  disabled={busyAction === `status:${b.id}`}
                                   onClick={() => handleChangeStockStatus(b.id, 'QUARENTENA')}
-                                  className="px-2 py-1 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 text-[10.5px] cursor-pointer"
+                                  className="px-2 py-1 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 text-[10.5px] disabled:opacity-50 cursor-pointer"
                                 >
                                   Quarentena
                                 </button>
                                 <button
                                   type="button"
+                                  disabled={busyAction === `status:${b.id}`}
                                   onClick={() => handleChangeStockStatus(b.id, 'BLOQUEADO')}
-                                  className="px-2 py-1 rounded bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 text-[10.5px] cursor-pointer"
+                                  className="px-2 py-1 rounded bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 text-[10.5px] disabled:opacity-50 cursor-pointer"
                                 >
                                   Bloquear
                                 </button>
@@ -1124,7 +1242,8 @@ export const WmsInboundOpsPanel: React.FC<WmsInboundOpsPanelProps> = ({
                         </td>
                       </tr>
                     );
-                  })}
+                    })
+                  )}
                 </tbody>
               </table>
             </div>
@@ -1152,7 +1271,14 @@ export const WmsInboundOpsPanel: React.FC<WmsInboundOpsPanelProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1C2634] text-slate-300">
-                  {stage3.transactions.map((tx) => {
+                  {stage3.transactions.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-10 px-4 text-center font-sans text-xs text-slate-400">
+                        Nenhuma transacção registada no ledger de inventário até ao momento. As conferências na doca, putaways e ajustes de qualidade geram registos imutáveis aqui.
+                      </td>
+                    </tr>
+                  ) : (
+                    stage3.transactions.map((tx) => {
                     const prod = productMap.get(tx.productId);
                     const fromL = tx.fromLocationId ? locationMap.get(tx.fromLocationId) : null;
                     const toL = tx.toLocationId ? locationMap.get(tx.toLocationId) : null;
@@ -1183,7 +1309,8 @@ export const WmsInboundOpsPanel: React.FC<WmsInboundOpsPanelProps> = ({
                         </td>
                       </tr>
                     );
-                  })}
+                    })
+                  )}
                 </tbody>
               </table>
             </div>
@@ -1210,10 +1337,11 @@ export const WmsInboundOpsPanel: React.FC<WmsInboundOpsPanelProps> = ({
               </div>
               <button
                 type="button"
+                disabled={busyAction === 'scan-rep'}
                 onClick={handleScanReplenishment}
-                className="px-3 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs cursor-pointer whitespace-nowrap"
+                className="px-3 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs disabled:opacity-50 cursor-pointer whitespace-nowrap"
               >
-                Varredura Min-Max
+                {busyAction === 'scan-rep' ? 'A varrer...' : 'Varredura Min-Max'}
               </button>
             </div>
 
@@ -1326,10 +1454,11 @@ export const WmsInboundOpsPanel: React.FC<WmsInboundOpsPanelProps> = ({
                           />
                           <button
                             type="button"
+                            disabled={busyAction === `cc:${cc.id}`}
                             onClick={() => handleResolveCycleCount(cc.id, cc.systemQtyBase)}
-                            className="px-3 py-1.5 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold cursor-pointer"
+                            className="px-3 py-1.5 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold disabled:opacity-50 cursor-pointer"
                           >
-                            Confirmar Contagem
+                            {busyAction === `cc:${cc.id}` ? 'A apurar...' : 'Confirmar Contagem'}
                           </button>
                         </div>
                       ) : (
@@ -1464,9 +1593,10 @@ export const WmsInboundOpsPanel: React.FC<WmsInboundOpsPanelProps> = ({
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold cursor-pointer"
+                disabled={busyAction === 'confirm-line'}
+                className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold disabled:opacity-50 cursor-pointer"
               >
-                Confirmar Conferência &amp; Gerar Putaway
+                {busyAction === 'confirm-line' ? 'A confirmar...' : 'Confirmar Conferência & Gerar Putaway'}
               </button>
             </div>
           </form>
@@ -1572,9 +1702,10 @@ export const WmsInboundOpsPanel: React.FC<WmsInboundOpsPanelProps> = ({
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold cursor-pointer"
+                disabled={busyAction === 'complete-putaway'}
+                className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold disabled:opacity-50 cursor-pointer"
               >
-                Confirmar Putaway
+                {busyAction === 'complete-putaway' ? 'A validar...' : 'Confirmar Putaway'}
               </button>
             </div>
           </form>
@@ -1623,8 +1754,12 @@ export const WmsInboundOpsPanel: React.FC<WmsInboundOpsPanelProps> = ({
               <button type="button" onClick={() => setActiveRep(null)} className="px-4 py-2 rounded-lg bg-[#162130] text-slate-300 cursor-pointer">
                 Cancelar
               </button>
-              <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-500 text-slate-950 font-bold cursor-pointer">
-                Confirmar Reposição
+              <button
+                type="submit"
+                disabled={busyAction === 'complete-rep'}
+                className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold disabled:opacity-50 cursor-pointer"
+              >
+                {busyAction === 'complete-rep' ? 'A transferir...' : 'Confirmar Reposição'}
               </button>
             </div>
           </form>
@@ -1786,8 +1921,12 @@ export const WmsInboundOpsPanel: React.FC<WmsInboundOpsPanelProps> = ({
               <button type="button" onClick={() => setShowNewReceiptModal(false)} className="px-4 py-2 rounded-lg bg-[#162130] text-slate-300 cursor-pointer">
                 Cancelar
               </button>
-              <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-500 text-slate-950 font-bold cursor-pointer">
-                Criar Ordem de Recepção
+              <button
+                type="submit"
+                disabled={busyAction === 'create-receipt'}
+                className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold disabled:opacity-50 cursor-pointer"
+              >
+                {busyAction === 'create-receipt' ? 'A criar...' : 'Criar Ordem de Recepção'}
               </button>
             </div>
           </form>

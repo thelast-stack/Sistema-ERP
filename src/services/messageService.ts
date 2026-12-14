@@ -223,7 +223,8 @@ class MessageService {
         this.messages = [...INITIAL_MESSAGES];
         this.saveLocal();
       }
-    } catch {
+    } catch (err) {
+      console.warn('Aviso ao carregar mensagens do localStorage:', err);
       this.messages = [...INITIAL_MESSAGES];
     }
 
@@ -234,8 +235,8 @@ class MessageService {
           try {
             this.messages = JSON.parse(e.newValue);
             this.notifyListeners();
-          } catch {
-            // ignore
+          } catch (err) {
+            console.warn('Aviso ao sincronizar mensagens entre abas:', err);
           }
         }
       });
@@ -301,9 +302,11 @@ class MessageService {
           if (data.success && Array.isArray(data.messages)) {
             this.mergeMessages(data.messages);
           }
+        } else {
+          console.warn(`Sincronização /api/messages devolveu HTTP ${res.status}`);
         }
-      } catch {
-        // modo offline tolerante
+      } catch (err) {
+        console.warn('Sincronização /api/messages em modo contingência offline:', err);
       }
     };
 
@@ -319,7 +322,9 @@ class MessageService {
           this.mergeMessages(data.messages);
         }
       })
-      .catch(() => {});
+      .catch((err) => {
+        console.warn('Sincronização inicial /api/messages/sync indisponível:', err);
+      });
 
     syncWithServer(true);
     if (!this.pollIntervalId) {
@@ -453,13 +458,16 @@ class MessageService {
 
     // 3. Gravação redundante no servidor Express (sincronização cross-device instantânea)
     try {
-      await fetch('/api/messages/send', {
+      const sendRes = await fetch('/api/messages/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message: newMessage }),
       });
-    } catch {
-      // non-blocking
+      if (!sendRes.ok) {
+        console.warn(`Redundância /api/messages/send devolveu HTTP ${sendRes.status}`);
+      }
+    } catch (err) {
+      console.warn('Falha ao replicar mensagem no servidor Express:', err);
     }
 
     return newMessage;
@@ -495,20 +503,23 @@ class MessageService {
           if (target) {
             await setDoc(docRef, { readBy: target.readBy }, { merge: true });
           }
-        } catch {
-          // non-blocking
+        } catch (err) {
+          console.warn(`Aviso ao marcar mensagem ${id} como lida no Firestore:`, err);
         }
       }
 
       // Atualizar no Servidor
       try {
-        await fetch('/api/messages/read', {
+        const readRes = await fetch('/api/messages/read', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ messageIds, userId }),
         });
-      } catch {
-        // non-blocking
+        if (!readRes.ok) {
+          console.warn(`Redundância /api/messages/read devolveu HTTP ${readRes.status}`);
+        }
+      } catch (err) {
+        console.warn('Aviso ao sincronizar leitura no servidor Express:', err);
       }
     }
   }
