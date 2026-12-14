@@ -3,10 +3,11 @@
  * Commercial Orders, Freight Generation, and Dispatch Lifecycle
  */
 
-import { OrderStatus, TransportOrder } from '../types';
+import { NexxusUser, OrderStatus, TransportOrder } from '../types';
 import { billingService } from './billingService';
 import { db } from './storage';
 import { correlatedDataService } from './correlatedDataService';
+import { auditLogService, computeFieldDiffs } from './auditLogService';
 
 import { subcontractorService } from './subcontractorService';
 
@@ -31,6 +32,9 @@ export interface CreateOrderDTO {
   subcontractorId?: string;
   subcontractorName?: string;
   subcontractorCostAoa?: number;
+  discountPercent?: number;
+  discountAmountAoa?: number;
+  manualAdjustmentNotes?: string;
 }
 
 export class OrderService {
@@ -49,7 +53,17 @@ export class OrderService {
 
     const secondFee = dto.containerMode === 'DUPLO_20_PES' ? (dto.secondContainerFeeAoa || Math.round(quote.subtotal * 0.8)) : 0;
     const baseSubtotal = dto.overrideTotalAmountAoa && dto.overrideTotalAmountAoa > 0 ? dto.overrideTotalAmountAoa : quote.subtotal;
-    const totalAmount = dto.isReturnEmpty ? 0 : baseSubtotal + secondFee;
+    const grossBeforeDiscount = dto.isReturnEmpty ? 0 : baseSubtotal + secondFee;
+    const discountPercent = Math.max(0, Math.min(100, dto.discountPercent || 0));
+    const computedDiscount = dto.discountAmountAoa !== undefined && dto.discountAmountAoa > 0
+      ? Math.round(dto.discountAmountAoa)
+      : Math.round(grossBeforeDiscount * (discountPercent / 100));
+    const totalAmount = dto.isReturnEmpty ? 0 : Math.max(0, grossBeforeDiscount - computedDiscount);
+
+    const cfg = billingService.getPricingConfig();
+    const directFuel = (dto.distanceKm * 0.35 * cfg.fuelPricePerLiter) * (dto.cargoType === 'refrigerada' ? 1.15 : 1.0);
+    const directCost = directFuel + quote.tollEstimate + dto.distanceKm * (cfg.driverCostPerKm + cfg.fleetDepreciationPerKm) + (dto.subcontractorCostAoa || 0);
+    const recalculatedMargin = totalAmount > 0 ? Math.round(((totalAmount - directCost) / totalAmount) * 1000) / 10 : 0;
 
     const newOrder: TransportOrder = {
       id: `ord-${Date.now()}`,
@@ -65,8 +79,11 @@ export class OrderService {
       freightBaseValue: dto.isReturnEmpty ? 0 : (dto.overrideTotalAmountAoa || quote.freightBaseValue),
       fuelSurcharge: dto.isReturnEmpty ? 0 : quote.fuelSurcharge,
       tollEstimate: dto.isReturnEmpty ? 0 : quote.tollEstimate,
+      discountPercent: dto.isReturnEmpty ? 0 : discountPercent,
+      discountAmountAoa: dto.isReturnEmpty ? 0 : computedDiscount,
+      manualAdjustmentNotes: dto.manualAdjustmentNotes,
       totalAmount,
-      estimatedMarginPercent: dto.isReturnEmpty ? 0 : quote.estimatedMarginPercent,
+      estimatedMarginPercent: dto.isReturnEmpty ? 0 : recalculatedMargin,
       status: dto.isReturnEmpty ? 'pago' : 'proforma_emitida',
       createdAt: new Date().toISOString(),
       routeId: dto.routeId,
@@ -83,6 +100,33 @@ export class OrderService {
     };
 
     await db.saveOrder(newOrder);
+
+    if (computedDiscount > 0 || (dto.overrideTotalAmountAoa && dto.overrideTotalAmountAoa > 0)) {
+      auditLogService.recordChange({
+        module: 'COMERCIAL',
+        action: 'CREATE',
+        entityType: 'TransportOrder',
+        entityId: newOrder.id,
+        entityLabel: `Pedido ${newOrder.trackingCode} (${newOrder.clientName})`,
+        changes: [
+          {
+            field: 'totalAmount',
+            fieldLabel: 'Valor Final Acordado (Kz)',
+            oldValue: `${quote.subtotal.toLocaleString('pt-AO')} Kz (Tabela)`,
+            newValue: `${totalAmount.toLocaleString('pt-AO')} Kz`,
+          },
+          ...(computedDiscount > 0
+            ? [{
+                field: 'discountAmountAoa',
+                fieldLabel: 'Desconto Comercial Aplicado',
+                oldValue: '0 Kz',
+                newValue: `${computedDiscount.toLocaleString('pt-AO')} Kz (${discountPercent}%)`,
+              }]
+            : []),
+        ],
+        reason: dto.manualAdjustmentNotes || 'Negociação comercial com ajuste/desconto na criação do pedido',
+      });
+    }
 
     if (!dto.isReturnEmpty) {
       await billingService.generateProforma(newOrder);
@@ -102,6 +146,102 @@ export class OrderService {
     }
 
     return newOrder;
+  }
+
+  /**
+   * Permite editar livremente qualquer campo comercial/financeiro de um pedido já registado
+   * (preço base, sobretaxas, descontos, distância, peso, prémio motorista, custo subcontratado, estado),
+   * recalculando margem e registando obrigatoriamente o diff completo no Audit Log imutável.
+   */
+  public async updateOrder(
+    orderId: string,
+    updates: Partial<TransportOrder>,
+    reason?: string,
+    actor?: Partial<NexxusUser> | null
+  ): Promise<TransportOrder> {
+    const existing = await this.getOrderById(orderId);
+    if (!existing) throw new Error('Pedido de transporte não encontrado.');
+
+    const merged: TransportOrder = {
+      ...existing,
+      ...updates,
+    };
+
+    const freightBase = Number(merged.freightBaseValue) || 0;
+    const fuelSurcharge = Number(merged.fuelSurcharge) || 0;
+    const tollEstimate = Number(merged.tollEstimate) || 0;
+    const secondFee = Number(merged.secondContainerFeeAoa) || 0;
+    const grossSum = freightBase + fuelSurcharge + tollEstimate + secondFee;
+
+    let discountAmount = Number(merged.discountAmountAoa) || 0;
+    let discountPercent = Number(merged.discountPercent) || 0;
+
+    if (updates.discountPercent !== undefined && updates.discountAmountAoa === undefined) {
+      discountPercent = Math.max(0, Math.min(100, Number(updates.discountPercent) || 0));
+      discountAmount = Math.round(grossSum * (discountPercent / 100));
+    } else if (updates.discountAmountAoa !== undefined) {
+      discountAmount = Math.max(0, Math.round(Number(updates.discountAmountAoa) || 0));
+      discountPercent = grossSum > 0 ? Math.round((discountAmount / grossSum) * 1000) / 10 : 0;
+    }
+
+    merged.discountPercent = discountPercent;
+    merged.discountAmountAoa = discountAmount;
+
+    if (updates.totalAmount === undefined) {
+      merged.totalAmount = merged.isReturnEmpty ? 0 : Math.max(0, Math.round(grossSum - discountAmount));
+    } else {
+      merged.totalAmount = Math.max(0, Math.round(Number(updates.totalAmount) || 0));
+    }
+
+    const cfg = billingService.getPricingConfig();
+    const dist = Number(merged.distanceKm) || 0;
+    const directFuel = (dist * 0.35 * cfg.fuelPricePerLiter) * (merged.cargoType === 'refrigerada' ? 1.15 : 1.0);
+    const directCost =
+      directFuel +
+      tollEstimate +
+      dist * (cfg.driverCostPerKm + cfg.fleetDepreciationPerKm) +
+      (Number(merged.subcontractorCostAoa) || 0);
+    merged.estimatedMarginPercent =
+      merged.totalAmount > 0 ? Math.round(((merged.totalAmount - directCost) / merged.totalAmount) * 1000) / 10 : 0;
+
+    await db.saveOrder(merged);
+
+    const diffs = computeFieldDiffs(existing, merged, {
+      clientName: 'Cliente',
+      clientTaxId: 'NIF Cliente',
+      originCity: 'Origem',
+      destinationCity: 'Destino',
+      distanceKm: 'Distância (km)',
+      cargoDescription: 'Descrição da Carga',
+      cargoWeightTon: 'Peso (Ton)',
+      cargoType: 'Tipo de Carga',
+      freightBaseValue: 'Frete Base (Kz)',
+      fuelSurcharge: 'Sobretaxa Combustível (Kz)',
+      tollEstimate: 'Portagens/Taxas (Kz)',
+      secondContainerFeeAoa: '2.º Contentor (Kz)',
+      discountPercent: 'Desconto (%)',
+      discountAmountAoa: 'Desconto (Kz)',
+      totalAmount: 'Valor Total Frete (Kz)',
+      driverBonusAoa: 'Prémio Motorista (Kz)',
+      subcontractorCostAoa: 'Custo Subcontratado (Kz)',
+      status: 'Estado do Pedido',
+      manualAdjustmentNotes: 'Notas de Ajuste',
+    });
+
+    if (diffs.length > 0) {
+      auditLogService.recordChange({
+        module: 'COMERCIAL',
+        action: 'EDIT',
+        entityType: 'TransportOrder',
+        entityId: merged.id,
+        entityLabel: `Pedido ${merged.trackingCode} — ${merged.clientName}`,
+        changes: diffs,
+        reason: reason || merged.manualAdjustmentNotes || 'Edição comercial / ajuste de preço de mercado',
+        actor,
+      });
+    }
+
+    return merged;
   }
 
   /**

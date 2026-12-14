@@ -37,6 +37,8 @@ import {
   Palmtree,
   HeartPulse,
   FolderGit2,
+  Edit2,
+  Target,
 } from 'lucide-react';
 import {
   Driver,
@@ -54,6 +56,7 @@ import { hrManagementService } from '../../services/hrManagementService';
 import { VacationManagementTab } from './rh/VacationManagementTab';
 import { DossierAndMedicineTab } from './rh/DossierAndMedicineTab';
 import { EmployeeDossierModal } from './rh/EmployeeDossierModal';
+import { DirectorHrHubTab } from './rh/DirectorHrHubTab';
 import { printElement, downloadDocumentPdf } from '../../utils/printDocument';
 
 export type RHStationTab =
@@ -64,7 +67,8 @@ export type RHStationTab =
   | 'SIMULADOR_LGT'
   | 'REGISTO_COLABORADORES'
   | 'GESTAO_FERIAS'
-  | 'DOSSIE_E_MEDICINA';
+  | 'DOSSIE_E_MEDICINA'
+  | 'DIRECAO_RH';
 
 interface RHStationProps {
   drivers: Driver[];
@@ -86,9 +90,10 @@ export const RHStation: React.FC<RHStationProps> = ({
   const [activeTab, setActiveTab] = useState<RHStationTab>(initialTab || 'REGISTO_COLABORADORES');
 
   // Enterprise HR Domain Workspaces
-  type RHWorkspace = 'quadro_pessoal' | 'operacao_tempo' | 'remuneracao_legal';
+  type RHWorkspace = 'quadro_pessoal' | 'operacao_tempo' | 'remuneracao_legal' | 'direcao_estrategica';
 
   const getRHWorkspaceForTab = (tab: RHStationTab): RHWorkspace => {
+    if (tab === 'DIRECAO_RH') return 'direcao_estrategica';
     if (['REGISTO_COLABORADORES', 'DOSSIE_E_MEDICINA', 'MOTORISTAS_COMPLIANCE'].includes(tab)) return 'quadro_pessoal';
     if (['ASSIDUIDADE', 'HORAS_EXTRAS', 'GESTAO_FERIAS'].includes(tab)) return 'operacao_tempo';
     return 'remuneracao_legal';
@@ -120,6 +125,180 @@ export const RHStation: React.FC<RHStationProps> = ({
   const [medicalRecords, setMedicalRecords] = useState<MedicalRecord[]>(() => hrManagementService.getMedicalRecords());
   const [disciplinaryActions, setDisciplinaryActions] = useState<DisciplinaryAction[]>(() => hrManagementService.getDisciplinaryActions());
   const [selectedDossierEmployee, setSelectedDossierEmployee] = useState<NexxusUser | null>(null);
+
+  // Modal de Edição Completa de Colaborador (RH Editability + Audit)
+  const [editingEmployee, setEditingEmployee] = useState<NexxusUser | null>(null);
+  const [empEditForm, setEmpEditForm] = useState({
+    name: '',
+    roleTitle: '',
+    department: '',
+    workSector: '',
+    supervisorName: '',
+    contractType: 'INDETERMINADO' as 'INDETERMINADO' | 'TERMO_CERTO' | 'ESTAGIO',
+    hireDate: '',
+    contractEndDate: '',
+    baseSalary: 450000,
+    mealAllowanceAoa: 65000,
+    transportAllowanceAoa: 35000,
+    otherAllowancesAoa: 0,
+    bankName: '',
+    iban: '',
+    idDocumentNumber: '',
+    nifNumber: '',
+    inssNumber: '',
+    phone: '',
+    email: '',
+    status: 'ativo' as 'ativo' | 'inativo' | 'suspenso',
+    medicalExamStatus: 'APTO' as 'APTO' | 'APTO_RESTRICAO' | 'INAPTO' | 'PENDENTE',
+    medicalExamExpiryDate: '',
+    vacationDaysRemaining: 22,
+    reason: '',
+  });
+
+  // Modal de Edição de Recibo Salarial (Folha Salarial Editability + Audit)
+  const [editingPayroll, setEditingPayroll] = useState<DriverPayrollRecord | null>(null);
+  const [payrollEditForm, setPayrollEditForm] = useState({
+    baseSalaryEur: 0,
+    mealAllowanceEur: 0,
+    diemInternationalEur: 0,
+    overtimeHours: 0,
+    overtimeAmountEur: 0,
+    nightWorkHours: 0,
+    nightWorkAmountEur: 0,
+    ecoBonusEur: 0,
+    status: 'PROCESSADO' as DriverPayrollRecord['status'],
+    reason: '',
+  });
+  const [savingPayrollEdit, setSavingPayrollEdit] = useState(false);
+
+  const openEditEmployeeModal = (emp: NexxusUser) => {
+    setEditingEmployee(emp);
+    setEmpEditForm({
+      name: emp.name || '',
+      roleTitle: emp.roleTitle || '',
+      department: emp.department || '',
+      workSector: emp.workSector || '',
+      supervisorName: emp.supervisorName || '',
+      contractType: emp.contractType || 'INDETERMINADO',
+      hireDate: emp.hireDate || '2024-01-01',
+      contractEndDate: emp.contractEndDate || '',
+      baseSalary: emp.baseSalary || 450000,
+      mealAllowanceAoa: emp.mealAllowanceAoa ?? 65000,
+      transportAllowanceAoa: emp.transportAllowanceAoa ?? 35000,
+      otherAllowancesAoa: emp.otherAllowancesAoa ?? 0,
+      bankName: emp.bankName || 'Banco Angolano de Investimentos (BAI)',
+      iban: emp.iban || '',
+      idDocumentNumber: emp.idDocumentNumber || '',
+      nifNumber: emp.nifNumber || '',
+      inssNumber: emp.inssNumber || '',
+      phone: emp.phone || '',
+      email: emp.email || '',
+      status: emp.status || 'ativo',
+      medicalExamStatus: emp.medicalExamStatus || 'APTO',
+      medicalExamExpiryDate: emp.medicalExamExpiryDate || '',
+      vacationDaysRemaining: emp.vacationDaysRemaining ?? 22,
+      reason: '',
+    });
+  };
+
+  const handleSaveEmployeeEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingEmployee) return;
+    if (!empEditForm.reason.trim()) {
+      showToast('Indique o motivo/justificação da alteração na ficha do colaborador (obrigatório para auditoria).');
+      return;
+    }
+    try {
+      employeeService.updateEmployee(
+        editingEmployee.id,
+        {
+          name: empEditForm.name.trim(),
+          roleTitle: empEditForm.roleTitle.trim(),
+          department: empEditForm.department.trim(),
+          workSector: empEditForm.workSector.trim(),
+          supervisorName: empEditForm.supervisorName.trim(),
+          contractType: empEditForm.contractType,
+          hireDate: empEditForm.hireDate,
+          contractEndDate: empEditForm.contractEndDate || undefined,
+          baseSalary: Math.max(0, Number(empEditForm.baseSalary) || 0),
+          mealAllowanceAoa: Math.max(0, Number(empEditForm.mealAllowanceAoa) || 0),
+          transportAllowanceAoa: Math.max(0, Number(empEditForm.transportAllowanceAoa) || 0),
+          otherAllowancesAoa: Math.max(0, Number(empEditForm.otherAllowancesAoa) || 0),
+          bankName: empEditForm.bankName.trim(),
+          iban: empEditForm.iban.trim(),
+          idDocumentNumber: empEditForm.idDocumentNumber.trim(),
+          nifNumber: empEditForm.nifNumber.trim(),
+          inssNumber: empEditForm.inssNumber.trim(),
+          phone: empEditForm.phone.trim(),
+          email: empEditForm.email.trim(),
+          status: empEditForm.status,
+          medicalExamStatus: empEditForm.medicalExamStatus,
+          medicalExamExpiryDate: empEditForm.medicalExamExpiryDate || undefined,
+          vacationDaysRemaining: Math.max(0, Number(empEditForm.vacationDaysRemaining) || 0),
+        },
+        empEditForm.reason.trim(),
+        currentUser
+      );
+      setEmployees(employeeService.getAll());
+      setEditingEmployee(null);
+      onRefresh();
+      showToast(`✓ Ficha de ${empEditForm.name} atualizada e registada na Auditoria Executiva!`);
+    } catch (err: any) {
+      showToast(`Erro ao atualizar colaborador: ${err?.message || 'falha inesperada'}`);
+    }
+  };
+
+  const openEditPayrollModal = (pay: DriverPayrollRecord) => {
+    const pAny = pay as any;
+    setEditingPayroll(pay);
+    setPayrollEditForm({
+      baseSalaryEur: pay.baseSalaryEur ?? pAny.baseSalary ?? 0,
+      mealAllowanceEur: pay.mealAllowanceEur ?? 65000,
+      diemInternationalEur: pay.diemInternationalEur ?? pAny.allowanceTotal ?? 0,
+      overtimeHours: pay.overtimeHours ?? 0,
+      overtimeAmountEur: pay.overtimeAmountEur ?? pAny.overtimePay ?? 0,
+      nightWorkHours: pay.nightWorkHours ?? 0,
+      nightWorkAmountEur: pay.nightWorkAmountEur ?? pAny.nightBonus ?? 0,
+      ecoBonusEur: pay.ecoBonusEur ?? 0,
+      status: pay.status || 'PROCESSADO',
+      reason: '',
+    });
+  };
+
+  const handleSavePayrollEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPayroll || savingPayrollEdit) return;
+    if (!payrollEditForm.reason.trim()) {
+      showToast('Indique o motivo da alteração salarial (registo crítico obrigatório para auditoria).');
+      return;
+    }
+    setSavingPayrollEdit(true);
+    try {
+      await hrService.updatePayrollRecord(
+        editingPayroll.id,
+        {
+          baseSalaryEur: Number(payrollEditForm.baseSalaryEur) || 0,
+          mealAllowanceEur: Number(payrollEditForm.mealAllowanceEur) || 0,
+          diemInternationalEur: Number(payrollEditForm.diemInternationalEur) || 0,
+          overtimeHours: Number(payrollEditForm.overtimeHours) || 0,
+          overtimeAmountEur: Number(payrollEditForm.overtimeAmountEur) || 0,
+          nightWorkHours: Number(payrollEditForm.nightWorkHours) || 0,
+          nightWorkAmountEur: Number(payrollEditForm.nightWorkAmountEur) || 0,
+          ecoBonusEur: Number(payrollEditForm.ecoBonusEur) || 0,
+          status: payrollEditForm.status,
+        },
+        payrollEditForm.reason.trim(),
+        currentUser
+      );
+      await loadHrData();
+      setEditingPayroll(null);
+      showToast(`✓ Recibo salarial de ${editingPayroll.driverName} recalculado (INSS/IRT) e auditado!`);
+    } catch (err: any) {
+      showToast(`Erro ao atualizar recibo salarial: ${err?.message || 'falha inesperada'}`);
+    } finally {
+      setSavingPayrollEdit(false);
+    }
+  };
 
   const refreshExtendedHrData = () => {
     setVacations(hrManagementService.getVacations());
@@ -220,12 +399,12 @@ export const RHStation: React.FC<RHStationProps> = ({
     loadHrData();
   }, [drivers]);
 
-  // HR Metrics
+  // HR Metrics (corrigido: normaliza campos de DriverPayrollRecord e estado bloqueado_horas)
   const compliantDrivers = drivers.filter((d) => d.status === 'disponivel').length;
-  const blockedDrivers = drivers.filter((d) => d.status === 'em_descanso' || d.status === 'bloqueado').length;
-  const totalPayrollGross = payrolls.reduce((acc, p) => acc + p.grossTotal, 0);
-  const totalPayrollNet = payrolls.reduce((acc, p) => acc + p.netSalary, 0);
-  const totalOvertimeEur = payrolls.reduce((acc, p) => acc + p.overtimePay, 0);
+  const blockedDrivers = drivers.filter((d) => d.status === 'bloqueado_horas' || (d.status as string) === 'em_descanso' || (d.status as string) === 'bloqueado').length;
+  const totalPayrollGross = payrolls.reduce((acc, p) => acc + (p.grossTotalEur ?? (p as any).grossTotal ?? 0), 0);
+  const totalPayrollNet = payrolls.reduce((acc, p) => acc + (p.netTotalEur ?? (p as any).netSalary ?? 0), 0);
+  const totalOvertimeEur = payrolls.reduce((acc, p) => acc + (p.overtimeAmountEur ?? (p as any).overtimePay ?? 0), 0);
 
   const handleRegisterRest = async (driverId: string, name: string) => {
     try {
@@ -515,10 +694,10 @@ Data de Emissão: ${new Date().toLocaleString('pt-AO')}
   const handleProcessAllPayrolls = async () => {
     setProcessingPayroll(true);
     try {
-      const generated = await hrService.processMonthlyPayrolls('2026-09');
+      const generated = await hrService.processMonthlyPayrolls('2026-09', true);
       setPayrolls(generated);
       if (generated.length > 0) setSelectedPayroll(generated[0]);
-      showToast(`✓ Folha salarial de ${generated.length} motoristas processada com sucesso! Total Líquido: ${Math.round(generated.reduce((a, p) => a + p.netTotalEur, 0)).toLocaleString('pt-AO')} Kz`);
+      showToast(`✓ Folha salarial global de ${generated.length} colaboradores processada com INSS (3%/8%) e IRT Lei 12/23! Total Líquido: ${Math.round(generated.reduce((a, p) => a + p.netTotalEur, 0)).toLocaleString('pt-AO')} Kz`);
     } catch (err: any) {
       showToast(`Erro no processamento salarial: ${err.message}`);
     } finally {
@@ -618,7 +797,7 @@ Data de Emissão: ${new Date().toLocaleString('pt-AO')}
             <span className="text-[10px] text-slate-400">Selecione o espaço funcional de trabalho</span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2">
             {[
               {
                 id: 'quadro_pessoal' as const,
@@ -641,11 +820,20 @@ Data de Emissão: ${new Date().toLocaleString('pt-AO')}
               {
                 id: 'remuneracao_legal' as const,
                 title: '3. Salários, Encargos & LGT',
-                desc: 'Folha Salarial, IRT/INSS e Simulador LGT 12/23',
+                desc: 'Folha Global Editável, IRT/INSS e Simulador LGT',
                 badge: `${Math.round(totalPayrollNet).toLocaleString('pt-AO')} Kz líquido`,
                 badgeColor: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
                 icon: DollarSign,
                 defaultTab: 'FOLHA_SALARIAL' as const,
+              },
+              {
+                id: 'direcao_estrategica' as const,
+                title: '4. Gabinete do Diretor de RH',
+                desc: 'Recrutamento, Avaliação KPIs, Formação & Orçamento',
+                badge: 'Estratégia RH',
+                badgeColor: 'bg-purple-500/15 text-purple-300 border-purple-500/30',
+                icon: Target,
+                defaultTab: 'DIRECAO_RH' as const,
               },
             ].map((ws) => {
               const Icon = ws.icon;
@@ -807,6 +995,18 @@ Data de Emissão: ${new Date().toLocaleString('pt-AO')}
                 </button>
               </>
             )}
+
+            {/* Sub-tab for Direção Estratégica de RH */}
+            {activeWorkspace === 'direcao_estrategica' && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('DIRECAO_RH')}
+                className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 bg-amber-500 text-slate-950 font-bold shadow-sm whitespace-nowrap cursor-pointer"
+              >
+                <Target className="h-3.5 w-3.5" />
+                <span>Gabinete do Diretor de RH · Recrutamento, Desempenho &amp; Formação</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -820,7 +1020,7 @@ Data de Emissão: ${new Date().toLocaleString('pt-AO')}
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 font-mono text-xs">
               {drivers.map((drv) => {
-                const isBlocked = drv.status === 'em_descanso' || drv.status === 'bloqueado';
+                const isBlocked = drv.status === 'bloqueado_horas' || (drv.status as string) === 'em_descanso' || (drv.status as string) === 'bloqueado';
                 const hoursLeft = Math.max(0, 9 - drv.drivingHoursToday);
                 const score = drv.safetyScore ?? 92;
 
@@ -1155,10 +1355,10 @@ Data de Emissão: ${new Date().toLocaleString('pt-AO')}
               <div>
                 <h3 className="font-bold text-white text-sm flex items-center gap-2">
                   <DollarSign className="h-4 w-4 text-emerald-400" />
-                  Processamento Salarial Mensal — Mês de Referência 2026-09
+                  Processamento Salarial Mensal (Todos os Departamentos) — 2026-09
                 </h3>
                 <p className="text-slate-400 text-[11px] mt-0.5 font-sans">
-                  Total apurado incluindo impostos legais (Segurança Social 11% e Retenção na Fonte de IRS).
+                  Cálculo oficial Angola: INSS (3% Trabalhador + 8% Patronal) e Retenção de IRT Grupo A (Lei n.º 12/23). Qualquer verba pode ser editada com registo obrigatório na Auditoria.
                 </p>
               </div>
 
@@ -1168,7 +1368,7 @@ Data de Emissão: ${new Date().toLocaleString('pt-AO')}
                 className="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-white font-bold text-xs transition flex items-center gap-2 cursor-pointer shadow-lg shadow-emerald-950"
               >
                 <CheckCircle2 className="h-4 w-4" />
-                <span>{processingPayroll ? 'A processar...' : 'Reprocessar Toda a Folha'}</span>
+                <span>{processingPayroll ? 'A processar...' : 'Processar Folha Global (Todos Colab.)'}</span>
               </button>
             </div>
 
@@ -1176,46 +1376,79 @@ Data de Emissão: ${new Date().toLocaleString('pt-AO')}
               <table className="w-full text-left">
                 <thead>
                   <tr className="border-b border-[#26333F] text-slate-400 text-[11px]">
-                    <th className="p-3">Motorista</th>
+                    <th className="p-3">Colaborador / Motorista</th>
                     <th className="p-3 text-right">Salário Base</th>
-                    <th className="p-3 text-right">Extras &amp; Noturno</th>
-                    <th className="p-3 text-right">Diárias TIR</th>
+                    <th className="p-3 text-right">Extras &amp; Prémios</th>
+                    <th className="p-3 text-right">Subsídios / Diárias</th>
                     <th className="p-3 text-right">Total Bruto</th>
-                    <th className="p-3 text-right text-rose-400">SS + IRS</th>
+                    <th className="p-3 text-right text-rose-400">INSS 3% + IRT</th>
                     <th className="p-3 text-right text-emerald-400">Líquido a Pagar</th>
-                    <th className="p-3 text-center">Recibo</th>
+                    <th className="p-3 text-center">Ações</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#26333F]">
-                  {payrolls.map((pay) => (
-                    <tr key={pay.id} className="hover:bg-[#131C24]/60 transition">
-                      <td className="p-3 font-bold text-white">{pay.driverName}</td>
-                      <td className="p-3 text-right text-slate-300">{Math.round(pay.baseSalary).toLocaleString('pt-AO')} Kz</td>
-                      <td className="p-3 text-right text-amber-400 font-bold">
-                        {Math.round(pay.overtimePay + pay.nightBonus).toLocaleString('pt-AO')} Kz
-                      </td>
-                      <td className="p-3 text-right text-sky-300 font-bold">{Math.round(pay.allowanceTotal).toLocaleString('pt-AO')} Kz</td>
-                      <td className="p-3 text-right font-bold text-white">{Math.round(pay.grossTotal).toLocaleString('pt-AO')} Kz</td>
-                      <td className="p-3 text-right text-rose-400">
-                        -{Math.round(pay.socialSecurityDiscount + pay.irsWithholding).toLocaleString('pt-AO')} Kz
-                      </td>
-                      <td className="p-3 text-right font-extrabold text-emerald-400 text-sm">
-                        {Math.round(pay.netSalary).toLocaleString('pt-AO')} Kz
-                      </td>
-                      <td className="p-3 text-center">
-                        <button
-                          onClick={() => {
-                            setSelectedPayroll(pay);
-                            setShowPaySlipModal(true);
-                          }}
-                          className="rounded bg-[#0B1119] border border-[#26333F] hover:border-slate-400 px-2.5 py-1 text-[11px] text-slate-300 hover:text-white transition flex items-center gap-1 mx-auto"
-                        >
-                          <FileText className="h-3.5 w-3.5 text-[#9381FF]" />
-                          <span>Ver Recibo</span>
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                  {payrolls.map((pay) => {
+                    const pAny = pay as any;
+                    const baseSal = pay.baseSalaryEur ?? pAny.baseSalary ?? 0;
+                    const extrasTotal =
+                      (pay.overtimeAmountEur ?? pAny.overtimePay ?? 0) +
+                      (pay.nightWorkAmountEur ?? pAny.nightBonus ?? 0) +
+                      (pay.ecoBonusEur ?? 0);
+                    const allowancesTotal =
+                      (pay.mealAllowanceEur ?? 0) + (pay.diemInternationalEur ?? pAny.allowanceTotal ?? 0);
+                    const gross = pay.grossTotalEur ?? pAny.grossTotal ?? 0;
+                    const taxes =
+                      (pay.socialSecurityTaxEur ?? pAny.socialSecurityDiscount ?? 0) +
+                      (pay.irsWithholdingTaxEur ?? pAny.irsWithholding ?? 0);
+                    const net = pay.netTotalEur ?? pAny.netSalary ?? 0;
+
+                    return (
+                      <tr key={pay.id} className="hover:bg-[#131C24]/60 transition">
+                        <td className="p-3 font-bold text-white">
+                          <div>{pay.driverName}</div>
+                          <span className="text-[10px] text-slate-400 font-normal">
+                            INSS Patronal 8%: {Math.round(pay.inssPatronalAoa ?? baseSal * 0.08).toLocaleString('pt-AO')} Kz
+                          </span>
+                        </td>
+                        <td className="p-3 text-right text-slate-300">{Math.round(baseSal).toLocaleString('pt-AO')} Kz</td>
+                        <td className="p-3 text-right text-amber-400 font-bold">
+                          {Math.round(extrasTotal).toLocaleString('pt-AO')} Kz
+                        </td>
+                        <td className="p-3 text-right text-sky-300 font-bold">{Math.round(allowancesTotal).toLocaleString('pt-AO')} Kz</td>
+                        <td className="p-3 text-right font-bold text-white">{Math.round(gross).toLocaleString('pt-AO')} Kz</td>
+                        <td className="p-3 text-right text-rose-400">
+                          -{Math.round(taxes).toLocaleString('pt-AO')} Kz
+                        </td>
+                        <td className="p-3 text-right font-extrabold text-emerald-400 text-sm">
+                          {Math.round(net).toLocaleString('pt-AO')} Kz
+                        </td>
+                        <td className="p-3 text-center">
+                          <div className="flex items-center justify-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openEditPayrollModal(pay)}
+                              title="Editar verbas salariais e recalcular INSS/IRT (Auditado)"
+                              className="rounded bg-amber-500/15 border border-amber-500/40 hover:bg-amber-500/25 px-2 py-1 text-[11px] font-bold text-amber-300 transition flex items-center gap-1 cursor-pointer"
+                            >
+                              <Edit2 className="h-3 w-3" />
+                              <span>Editar</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedPayroll(pay);
+                                setShowPaySlipModal(true);
+                              }}
+                              className="rounded bg-[#0B1119] border border-[#26333F] hover:border-slate-400 px-2.5 py-1 text-[11px] text-slate-300 hover:text-white transition flex items-center gap-1 cursor-pointer"
+                            >
+                              <FileText className="h-3.5 w-3.5 text-[#9381FF]" />
+                              <span>Recibo</span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -2001,6 +2234,15 @@ Data de Emissão: ${new Date().toLocaleString('pt-AO')}
                               <div className="flex items-center justify-end gap-1.5">
                                 <button
                                   type="button"
+                                  onClick={() => openEditEmployeeModal(emp)}
+                                  title={`Editar ficha, salário, contrato e IBAN de ${emp.name} (auditado)`}
+                                  className="p-1.5 rounded bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 transition cursor-pointer flex items-center gap-1 text-[11px] font-bold"
+                                >
+                                  <Edit2 className="h-3.5 w-3.5" />
+                                  <span className="hidden xl:inline">Editar</span>
+                                </button>
+                                <button
+                                  type="button"
                                   onClick={() => setSelectedDossierEmployee(emp)}
                                   title={`Abrir Dossiê Individual & Conformidade LGT de ${emp.name}`}
                                   className="p-1.5 rounded bg-sky-950/40 hover:bg-sky-800/40 border border-sky-500/30 text-sky-300 transition cursor-pointer flex items-center gap-1 text-[11px]"
@@ -2115,6 +2357,18 @@ Data de Emissão: ${new Date().toLocaleString('pt-AO')}
               disciplinaryActions={disciplinaryActions}
               onRefresh={refreshExtendedHrData}
               onOpenEmployeeDossier={(emp) => setSelectedDossierEmployee(emp)}
+              showToast={showToast}
+            />
+          </div>
+        )}
+
+        {/* TAB 9: GABINETE DO DIRETOR DE RH (ESTRATÉGIA, RECRUTAMENTO, KPIs & FORMAÇÃO) */}
+        {activeTab === 'DIRECAO_RH' && (
+          <div className="mt-5">
+            <DirectorHrHubTab
+              employees={employees}
+              currentUser={currentUser}
+              onEditEmployee={(emp) => openEditEmployeeModal(emp)}
               showToast={showToast}
             />
           </div>
@@ -3084,6 +3338,7 @@ Data de Emissão: ${new Date().toLocaleString('pt-AO')}
         <EmployeeDossierModal
           employee={selectedDossierEmployee}
           onClose={() => setSelectedDossierEmployee(null)}
+          onEditEmployee={(emp) => openEditEmployeeModal(emp)}
           onScheduleVacation={(emp) => {
             setSelectedDossierEmployee(null);
             setActiveTab('GESTAO_FERIAS');
@@ -3094,6 +3349,416 @@ Data de Emissão: ${new Date().toLocaleString('pt-AO')}
           }}
           showToast={showToast}
         />
+      )}
+
+      {/* MODAL: EDITAR FICHA COMPLETA DO COLABORADOR (AUDITADO) */}
+      {editingEmployee && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 overflow-y-auto">
+          <div className="w-full max-w-3xl rounded-2xl border border-amber-500/40 bg-[#12151B] p-6 shadow-2xl space-y-4 font-sans text-xs my-6">
+            <div className="flex items-center justify-between border-b border-[#222731] pb-3">
+              <div>
+                <h3 className="text-base font-bold text-white flex items-center gap-2 font-mono">
+                  <Edit2 className="h-4 w-4 text-amber-400" />
+                  Editar Colaborador — {editingEmployee.name} ({editingEmployee.employeeNumber})
+                </h3>
+                <p className="text-[11px] text-amber-300/90 mt-0.5">
+                  Alterações de salário, subsídios, IBAN, contrato ou estado são registadas de forma imutável no Log de Auditoria.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingEmployee(null)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEmployeeEdit} className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="text-slate-400 block mb-1">Nome Completo</label>
+                  <input
+                    type="text"
+                    required
+                    value={empEditForm.name}
+                    onChange={(e) => setEmpEditForm({ ...empEditForm, name: e.target.value })}
+                    className="w-full rounded border border-[#222731] bg-[#0B0D10] px-3 py-2 text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">Cargo / Função</label>
+                  <input
+                    type="text"
+                    value={empEditForm.roleTitle}
+                    onChange={(e) => setEmpEditForm({ ...empEditForm, roleTitle: e.target.value })}
+                    className="w-full rounded border border-[#222731] bg-[#0B0D10] px-3 py-2 text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">Departamento</label>
+                  <input
+                    type="text"
+                    value={empEditForm.department}
+                    onChange={(e) => setEmpEditForm({ ...empEditForm, department: e.target.value })}
+                    className="w-full rounded border border-[#222731] bg-[#0B0D10] px-3 py-2 text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 rounded-lg border border-[#222731] bg-[#151820] p-3">
+                <div>
+                  <label className="text-emerald-300 font-bold block mb-1">Salário Base (Kz)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="5000"
+                    value={empEditForm.baseSalary}
+                    onChange={(e) => setEmpEditForm({ ...empEditForm, baseSalary: Number(e.target.value) || 0 })}
+                    className="w-full rounded border border-emerald-500/30 bg-[#0B0D10] px-2.5 py-1.5 text-emerald-300 font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-300 font-bold block mb-1">Subs. Alimentação (Kz)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="2500"
+                    value={empEditForm.mealAllowanceAoa}
+                    onChange={(e) => setEmpEditForm({ ...empEditForm, mealAllowanceAoa: Number(e.target.value) || 0 })}
+                    className="w-full rounded border border-[#222731] bg-[#0B0D10] px-2.5 py-1.5 text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-300 font-bold block mb-1">Subs. Transporte (Kz)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="2500"
+                    value={empEditForm.transportAllowanceAoa}
+                    onChange={(e) => setEmpEditForm({ ...empEditForm, transportAllowanceAoa: Number(e.target.value) || 0 })}
+                    className="w-full rounded border border-[#222731] bg-[#0B0D10] px-2.5 py-1.5 text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-300 font-bold block mb-1">Outros Subsídios (Kz)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="2500"
+                    value={empEditForm.otherAllowancesAoa}
+                    onChange={(e) => setEmpEditForm({ ...empEditForm, otherAllowancesAoa: Number(e.target.value) || 0 })}
+                    className="w-full rounded border border-[#222731] bg-[#0B0D10] px-2.5 py-1.5 text-white font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="text-slate-400 block mb-1">Tipo Contrato</label>
+                  <select
+                    value={empEditForm.contractType}
+                    onChange={(e) => setEmpEditForm({ ...empEditForm, contractType: e.target.value as any })}
+                    className="w-full rounded border border-[#222731] bg-[#0B0D10] px-2.5 py-2 text-white font-mono"
+                  >
+                    <option value="INDETERMINADO">INDETERMINADO</option>
+                    <option value="TERMO_CERTO">TERMO_CERTO</option>
+                    <option value="ESTAGIO">ESTAGIO</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">Data Admissão</label>
+                  <input
+                    type="date"
+                    value={empEditForm.hireDate}
+                    onChange={(e) => setEmpEditForm({ ...empEditForm, hireDate: e.target.value })}
+                    className="w-full rounded border border-[#222731] bg-[#0B0D10] px-2.5 py-2 text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">Termo Contrato (se aplicável)</label>
+                  <input
+                    type="date"
+                    value={empEditForm.contractEndDate}
+                    onChange={(e) => setEmpEditForm({ ...empEditForm, contractEndDate: e.target.value })}
+                    className="w-full rounded border border-[#222731] bg-[#0B0D10] px-2.5 py-2 text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">Estado</label>
+                  <select
+                    value={empEditForm.status}
+                    onChange={(e) => setEmpEditForm({ ...empEditForm, status: e.target.value as any })}
+                    className="w-full rounded border border-[#222731] bg-[#0B0D10] px-2.5 py-2 text-white font-mono"
+                  >
+                    <option value="ativo">ativo</option>
+                    <option value="suspenso">suspenso</option>
+                    <option value="inativo">inativo</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="text-slate-400 block mb-1">Banco</label>
+                  <input
+                    type="text"
+                    value={empEditForm.bankName}
+                    onChange={(e) => setEmpEditForm({ ...empEditForm, bankName: e.target.value })}
+                    className="w-full rounded border border-[#222731] bg-[#0B0D10] px-3 py-2 text-white"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="text-amber-300 block mb-1 font-bold">IBAN Oficial (Crítico — Auditado)</label>
+                  <input
+                    type="text"
+                    value={empEditForm.iban}
+                    onChange={(e) => setEmpEditForm({ ...empEditForm, iban: e.target.value })}
+                    className="w-full rounded border border-amber-500/30 bg-[#0B0D10] px-3 py-2 text-emerald-300 font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="text-slate-400 block mb-1">Bilhete Identidade (BI)</label>
+                  <input
+                    type="text"
+                    value={empEditForm.idDocumentNumber}
+                    onChange={(e) => setEmpEditForm({ ...empEditForm, idDocumentNumber: e.target.value })}
+                    className="w-full rounded border border-[#222731] bg-[#0B0D10] px-2.5 py-1.5 text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">NIF</label>
+                  <input
+                    type="text"
+                    value={empEditForm.nifNumber}
+                    onChange={(e) => setEmpEditForm({ ...empEditForm, nifNumber: e.target.value })}
+                    className="w-full rounded border border-[#222731] bg-[#0B0D10] px-2.5 py-1.5 text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">N.º INSS</label>
+                  <input
+                    type="text"
+                    value={empEditForm.inssNumber}
+                    onChange={(e) => setEmpEditForm({ ...empEditForm, inssNumber: e.target.value })}
+                    className="w-full rounded border border-[#222731] bg-[#0B0D10] px-2.5 py-1.5 text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">Aptidão Médica</label>
+                  <select
+                    value={empEditForm.medicalExamStatus}
+                    onChange={(e) => setEmpEditForm({ ...empEditForm, medicalExamStatus: e.target.value as any })}
+                    className="w-full rounded border border-[#222731] bg-[#0B0D10] px-2.5 py-1.5 text-white font-mono"
+                  >
+                    <option value="APTO">APTO</option>
+                    <option value="APTO_RESTRICAO">APTO_RESTRICAO</option>
+                    <option value="INAPTO">INAPTO</option>
+                    <option value="PENDENTE">PENDENTE</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="text-amber-300 font-bold block mb-1">
+                  Motivo / Justificação da Alteração (Obrigatório — Registo de Auditoria)
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={empEditForm.reason}
+                  onChange={(e) => setEmpEditForm({ ...empEditForm, reason: e.target.value })}
+                  placeholder="Ex: Revisão salarial anual / atualização de IBAN bancário / renovação contratual..."
+                  className="w-full rounded border border-amber-500/40 bg-[#0B0D10] px-3 py-2 text-white"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingEmployee(null)}
+                  className="rounded-lg border border-[#222731] bg-[#151820] px-4 py-2 text-slate-300 font-bold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-lg bg-amber-500 hover:bg-amber-400 px-5 py-2 text-slate-950 font-bold cursor-pointer"
+                >
+                  Guardar Ficha &amp; Auditar
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: EDITAR VERBAS DA FOLHA SALARIAL (INSS 3%/8% + IRT LEI 12/23 + AUDITORIA) */}
+      {editingPayroll && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 overflow-y-auto">
+          <div className="w-full max-w-2xl rounded-2xl border border-amber-500/40 bg-[#12151B] p-6 shadow-2xl space-y-4 font-sans text-xs">
+            <div className="flex items-center justify-between border-b border-[#222731] pb-3">
+              <div>
+                <h3 className="text-base font-bold text-white flex items-center gap-2 font-mono">
+                  <Edit2 className="h-4 w-4 text-amber-400" />
+                  Ajustar Recibo Salarial — {editingPayroll.driverName} ({editingPayroll.month})
+                </h3>
+                <p className="text-[11px] text-rose-300/90 mt-0.5">
+                  Edição crítica: INSS (3%/8%) e IRT Lei 12/23 serão recalculados automaticamente e gravados na Auditoria Executiva.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingPayroll(null)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleSavePayrollEdit} className="space-y-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="text-slate-300 font-bold block mb-1">Salário Base (Kz)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="5000"
+                    value={payrollEditForm.baseSalaryEur}
+                    onChange={(e) => setPayrollEditForm({ ...payrollEditForm, baseSalaryEur: Number(e.target.value) || 0 })}
+                    className="w-full rounded border border-[#222731] bg-[#0B0D10] px-2.5 py-1.5 text-emerald-300 font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-300 font-bold block mb-1">Subs. Alimentação (Kz)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="2500"
+                    value={payrollEditForm.mealAllowanceEur}
+                    onChange={(e) => setPayrollEditForm({ ...payrollEditForm, mealAllowanceEur: Number(e.target.value) || 0 })}
+                    className="w-full rounded border border-[#222731] bg-[#0B0D10] px-2.5 py-1.5 text-sky-300 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-300 font-bold block mb-1">Diárias / Outros Subs. (Kz)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="5000"
+                    value={payrollEditForm.diemInternationalEur}
+                    onChange={(e) => setPayrollEditForm({ ...payrollEditForm, diemInternationalEur: Number(e.target.value) || 0 })}
+                    className="w-full rounded border border-[#222731] bg-[#0B0D10] px-2.5 py-1.5 text-sky-300 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-300 font-bold block mb-1">Valor Horas Extras (Kz)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="2500"
+                    value={payrollEditForm.overtimeAmountEur}
+                    onChange={(e) => setPayrollEditForm({ ...payrollEditForm, overtimeAmountEur: Number(e.target.value) || 0 })}
+                    className="w-full rounded border border-[#222731] bg-[#0B0D10] px-2.5 py-1.5 text-amber-300 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-300 font-bold block mb-1">Adicional Noturno (Kz)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="2500"
+                    value={payrollEditForm.nightWorkAmountEur}
+                    onChange={(e) => setPayrollEditForm({ ...payrollEditForm, nightWorkAmountEur: Number(e.target.value) || 0 })}
+                    className="w-full rounded border border-[#222731] bg-[#0B0D10] px-2.5 py-1.5 text-amber-300 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-300 font-bold block mb-1">Prémios / Bónus (Kz)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="5000"
+                    value={payrollEditForm.ecoBonusEur}
+                    onChange={(e) => setPayrollEditForm({ ...payrollEditForm, ecoBonusEur: Number(e.target.value) || 0 })}
+                    className="w-full rounded border border-[#222731] bg-[#0B0D10] px-2.5 py-1.5 text-emerald-300 font-mono"
+                  />
+                </div>
+              </div>
+
+              {(() => {
+                const base = Number(payrollEditForm.baseSalaryEur) || 0;
+                const extras =
+                  (Number(payrollEditForm.overtimeAmountEur) || 0) +
+                  (Number(payrollEditForm.nightWorkAmountEur) || 0) +
+                  (Number(payrollEditForm.ecoBonusEur) || 0);
+                const subs =
+                  (Number(payrollEditForm.mealAllowanceEur) || 0) +
+                  (Number(payrollEditForm.diemInternationalEur) || 0);
+                const inss3 = Math.round(base * 0.03);
+                const inss8 = Math.round(base * 0.08);
+                const irt = calculateAngolaIrtLei12_23(Math.max(0, base + extras - inss3));
+                const gross = Math.round(base + subs + extras);
+                const net = Math.round(gross - inss3 - irt);
+
+                return (
+                  <div className="rounded-lg border border-[#222731] bg-[#0B0D10] p-3 grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-[11px]">
+                    <div>
+                      <span className="text-slate-400 block">Total Bruto</span>
+                      <strong className="text-white">{gross.toLocaleString('pt-AO')} Kz</strong>
+                    </div>
+                    <div>
+                      <span className="text-rose-400 block">INSS 3% + IRT</span>
+                      <strong className="text-rose-300">-{(inss3 + irt).toLocaleString('pt-AO')} Kz</strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 block">INSS Patronal 8%</span>
+                      <strong className="text-amber-300">{inss8.toLocaleString('pt-AO')} Kz</strong>
+                    </div>
+                    <div>
+                      <span className="text-emerald-400 block">Líquido a Pagar</span>
+                      <strong className="text-emerald-400 text-sm">{net.toLocaleString('pt-AO')} Kz</strong>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              <div>
+                <label className="text-amber-300 font-bold block mb-1">
+                  Motivo / Justificação do Ajuste Salarial (Obrigatório — Auditoria Crítica)
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={payrollEditForm.reason}
+                  onChange={(e) => setPayrollEditForm({ ...payrollEditForm, reason: e.target.value })}
+                  placeholder="Ex: Correção de horas extraordinárias / atribuição de prémio de produtividade..."
+                  className="w-full rounded border border-amber-500/40 bg-[#0B0D10] px-3 py-2 text-white"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingPayroll(null)}
+                  className="rounded-lg border border-[#222731] bg-[#151820] px-4 py-2 text-slate-300 font-bold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingPayrollEdit}
+                  className="rounded-lg bg-amber-500 hover:bg-amber-400 px-5 py-2 text-slate-950 font-bold disabled:opacity-50 cursor-pointer"
+                >
+                  {savingPayrollEdit ? 'A recalcular...' : 'Guardar Recibo & Auditar'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

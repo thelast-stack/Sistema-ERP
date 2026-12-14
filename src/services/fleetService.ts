@@ -9,12 +9,14 @@ import {
   CmmsSparePart,
   CmmsTechnician,
   MaintenanceOrder,
+  NexxusUser,
   PreTripChecklist,
   TireRecord,
   Vehicle,
 } from '../types';
 import { db } from './storage';
 import { correlatedDataService } from './correlatedDataService';
+import { auditLogService, computeFieldDiffs } from './auditLogService';
 
 export class FleetService {
   public async getVehicles(): Promise<Vehicle[]> {
@@ -263,6 +265,125 @@ export class FleetService {
     return order;
   }
 
+  /**
+   * Edição completa de Ordem de Trabalho (CMMS) pós-abertura:
+   * descrição, prioridade, estado, diagnóstico, técnico/horas/taxa, peças, custo estimado e real.
+   * Recalcula totais e regista diff imutável no Audit Log.
+   */
+  public async updateMaintenanceOrder(
+    orderId: string,
+    updates: Partial<MaintenanceOrder>,
+    reason?: string,
+    actor?: Partial<NexxusUser> | null
+  ): Promise<MaintenanceOrder> {
+    const orders = await db.getMaintenance();
+    const existing = orders.find((o) => o.id === orderId);
+    if (!existing) throw new Error('Ordem de trabalho CMMS não encontrada.');
+
+    const updated: MaintenanceOrder = {
+      ...existing,
+      ...updates,
+      diagnostic: updates.diagnostic
+        ? { ...(existing.diagnostic || { affectedSystem: 'GERAL', symptoms: '', rootCause: '', recommendedAction: '' }), ...updates.diagnostic }
+        : existing.diagnostic,
+      technician: updates.technician
+        ? { ...(existing.technician || { id: 'tech-01', name: 'Técnico Oficina', specialty: 'Geral', hourlyRateEur: 15000, hoursWorked: 0 }), ...updates.technician }
+        : existing.technician,
+      spareParts: updates.spareParts
+        ? updates.spareParts.map((p) => ({
+            ...p,
+            totalCostEur: Math.round((Number(p.quantity) || 0) * (Number(p.unitCostEur) || 0)),
+          }))
+        : existing.spareParts,
+    };
+
+    const partsCost = (updated.spareParts || []).reduce((acc, p) => acc + (p.totalCostEur || p.quantity * p.unitCostEur), 0);
+    const laborCost = updated.technician ? Math.round((updated.technician.hoursWorked || 0) * (updated.technician.hourlyRateEur || 0)) : 0;
+    const computedTotal = Math.round(partsCost + laborCost);
+
+    if (updates.estimatedCost === undefined && (updates.spareParts !== undefined || updates.technician !== undefined)) {
+      updated.estimatedCost = computedTotal > 0 ? computedTotal : updated.estimatedCost;
+    }
+    if (updates.realCost !== undefined) {
+      updated.realCost = Number(updates.realCost) || 0;
+      updated.actualCost = updated.realCost;
+    } else if (updates.actualCost !== undefined) {
+      updated.actualCost = Number(updates.actualCost) || 0;
+      updated.realCost = updated.actualCost;
+    } else if ((updates.spareParts !== undefined || updates.technician !== undefined) && computedTotal > 0) {
+      updated.realCost = computedTotal;
+      updated.actualCost = computedTotal;
+    }
+
+    await db.saveMaintenance(updated);
+
+    const prevPartsSummary = (existing.spareParts || []).map((p) => `${p.name} x${p.quantity} (${p.unitCostEur} Kz)`).join('; ');
+    const nextPartsSummary = (updated.spareParts || []).map((p) => `${p.name} x${p.quantity} (${p.unitCostEur} Kz)`).join('; ');
+
+    const diffs = computeFieldDiffs(
+      {
+        description: existing.description,
+        type: existing.type,
+        priority: existing.priority,
+        status: existing.status,
+        estimatedCost: existing.estimatedCost,
+        realCost: existing.realCost ?? existing.actualCost,
+        affectedSystem: existing.diagnostic?.affectedSystem,
+        dtcErrorCode: existing.diagnostic?.dtcErrorCode,
+        rootCause: existing.diagnostic?.rootCause,
+        technicianName: existing.technician?.name,
+        hoursWorked: existing.technician?.hoursWorked,
+        hourlyRateEur: existing.technician?.hourlyRateEur,
+        sparePartsSummary: prevPartsSummary,
+      },
+      {
+        description: updated.description,
+        type: updated.type,
+        priority: updated.priority,
+        status: updated.status,
+        estimatedCost: updated.estimatedCost,
+        realCost: updated.realCost ?? updated.actualCost,
+        affectedSystem: updated.diagnostic?.affectedSystem,
+        dtcErrorCode: updated.diagnostic?.dtcErrorCode,
+        rootCause: updated.diagnostic?.rootCause,
+        technicianName: updated.technician?.name,
+        hoursWorked: updated.technician?.hoursWorked,
+        hourlyRateEur: updated.technician?.hourlyRateEur,
+        sparePartsSummary: nextPartsSummary,
+      },
+      {
+        description: 'Descrição / Problema',
+        type: 'Tipo de Manutenção',
+        priority: 'Prioridade',
+        status: 'Estado da OT',
+        estimatedCost: 'Custo Estimado (Kz)',
+        realCost: 'Custo Real Oficina (Kz)',
+        affectedSystem: 'Sistema Afetado',
+        dtcErrorCode: 'Código DTC / OBD',
+        rootCause: 'Causa Raiz',
+        technicianName: 'Técnico Responsável',
+        hoursWorked: 'Horas Trabalhadas (HH)',
+        hourlyRateEur: 'Taxa Horária (Kz/h)',
+        sparePartsSummary: 'Peças Aplicadas',
+      }
+    );
+
+    if (diffs.length > 0) {
+      auditLogService.recordChange({
+        module: 'CMMS',
+        action: 'EDIT',
+        entityType: 'MaintenanceOrder',
+        entityId: updated.id,
+        entityLabel: `OT ${updated.orderNumber || updated.id} (Viatura ${updated.vehicleId})`,
+        changes: diffs,
+        reason: reason || 'Edição técnica / atualização de custos em Ordem de Trabalho CMMS',
+        actor,
+      });
+    }
+
+    return updated;
+  }
+
   public async submitChecklist(
     arg1: any,
     arg2?: any,
@@ -424,7 +545,12 @@ export class FleetService {
     return db.saveVehicle(newVehicle);
   }
 
-  public async updateVehicle(vehicleId: string, patch: Partial<Vehicle>): Promise<Vehicle> {
+  public async updateVehicle(
+    vehicleId: string,
+    patch: Partial<Vehicle>,
+    reason?: string,
+    actor?: Partial<NexxusUser> | null
+  ): Promise<Vehicle> {
     const vehicles = await db.getVehicles();
     const existing = vehicles.find((v) => v.id === vehicleId);
     if (!existing) throw new Error('Viatura não encontrada na frota.');
@@ -437,7 +563,34 @@ export class FleetService {
           ? false
           : patch.checklistApproved ?? existing.checklistApproved,
     };
-    return db.saveVehicle(updated);
+    const saved = await db.saveVehicle(updated);
+
+    const diffs = computeFieldDiffs(existing, updated, {
+      plate: 'Matrícula',
+      model: 'Modelo',
+      status: 'Estado Operacional',
+      currentOdometerKm: 'Odómetro (km)',
+      ownershipType: 'Regime Propriedade',
+      leasingMonthlyAoa: 'Renda Leasing Mensal (Kz)',
+      insuranceDueDate: 'Validade Seguro',
+      inspectionDueDate: 'Validade Inspeção',
+      transportLicenseDueDate: 'Validade Licença Transporte',
+    });
+
+    if (diffs.length > 0) {
+      auditLogService.recordChange({
+        module: 'FROTA',
+        action: 'EDIT',
+        entityType: 'Vehicle',
+        entityId: updated.id,
+        entityLabel: `Viatura ${updated.plate} (${updated.model})`,
+        changes: diffs,
+        reason: reason || 'Atualização cadastral / documental da viatura',
+        actor,
+      });
+    }
+
+    return saved;
   }
 
   public async getChecklists(): Promise<PreTripChecklist[]> {

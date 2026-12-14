@@ -5,9 +5,10 @@
  * consumo esperado (L/100km) e suporte a 2.º Contentor de 20'.
  */
 
-import { RoutePricingEntry } from '../types';
+import { NexxusUser, RoutePricingEntry } from '../types';
 import { dbFirestore } from './firebase';
 import { collection, doc, getDocs, setDoc, deleteDoc, writeBatch } from 'firebase/firestore';
+import { auditLogService, computeFieldDiffs } from './auditLogService';
 
 const ROUTES_STORAGE_KEY = 'NEXXUS_ROUTES_PRICING_V1';
 
@@ -187,19 +188,20 @@ class RoutePricingService {
   }
 
   public async saveRoute(
-    entry: Omit<RoutePricingEntry, 'id' | 'createdAt' | 'routeCode'> & { id?: string; routeCode?: string }
+    entry: Omit<RoutePricingEntry, 'id' | 'createdAt' | 'routeCode'> & { id?: string; routeCode?: string },
+    reason?: string,
+    actor?: Partial<NexxusUser> | null
   ): Promise<RoutePricingEntry> {
     const isUpdate = Boolean(entry.id);
     const id = entry.id || `rt-${Date.now()}`;
     const routeCode = entry.routeCode?.trim() || this.suggestNextCode();
+    const existing = isUpdate ? this.routes.find((r) => r.id === id) : undefined;
 
     const record: RoutePricingEntry = {
       ...entry,
       id,
       routeCode,
-      createdAt: isUpdate
-        ? this.routes.find((r) => r.id === id)?.createdAt || new Date().toISOString()
-        : new Date().toISOString(),
+      createdAt: existing?.createdAt || new Date().toISOString(),
     };
 
     const idx = this.routes.findIndex((r) => r.id === id);
@@ -212,6 +214,31 @@ class RoutePricingService {
     this.saveToStorage();
     this.notify();
 
+    const diffs = computeFieldDiffs(existing, record, {
+      clientName: 'Cliente',
+      originCity: 'Origem',
+      destinationCity: 'Destino',
+      distanceKm: 'Distância (km)',
+      cargoType: 'Tipo de Carga',
+      defaultFreightAoa: 'Frete Acordado (Kz)',
+      internalDriverBonusAoa: 'Prémio Motorista (Kz)',
+      supportsSecondContainer20ft: 'Aceita 2.º Contentor 20\'',
+      secondContainerSurchargeAoa: 'Acréscimo 2.º Contentor (Kz)',
+      expectedConsumptionL100km: 'Consumo Alvo (L/100km)',
+      isActive: 'Rota Ativa',
+    });
+
+    auditLogService.recordChange({
+      module: 'TARIFAS',
+      action: isUpdate ? 'EDIT' : 'CREATE',
+      entityType: 'RoutePricingEntry',
+      entityId: record.id,
+      entityLabel: `Rota ${record.routeCode} (${record.originCity} → ${record.destinationCity})`,
+      changes: diffs,
+      reason: reason || (isUpdate ? 'Ajuste de tarifa/parâmetros de rota contratual' : 'Criação de rota contratual'),
+      actor,
+    });
+
     try {
       await setDoc(doc(dbFirestore, 'routesPricing', record.id), JSON.parse(JSON.stringify(record)), { merge: true });
     } catch (e) {
@@ -221,10 +248,33 @@ class RoutePricingService {
     return record;
   }
 
-  public async deleteRoute(id: string): Promise<void> {
+  public async deleteRoute(id: string, reason?: string, actor?: Partial<NexxusUser> | null): Promise<void> {
+    const existing = this.routes.find((r) => r.id === id);
     this.routes = this.routes.filter((r) => r.id !== id);
     this.saveToStorage();
     this.notify();
+
+    if (existing) {
+      auditLogService.recordChange({
+        module: 'TARIFAS',
+        action: 'DELETE',
+        entityType: 'RoutePricingEntry',
+        entityId: existing.id,
+        entityLabel: `Rota ${existing.routeCode} (${existing.originCity} → ${existing.destinationCity})`,
+        changes: [
+          {
+            field: 'defaultFreightAoa',
+            fieldLabel: 'Frete Eliminado (Kz)',
+            oldValue: existing.defaultFreightAoa.toLocaleString('pt-AO'),
+            newValue: 'ELIMINADO',
+          },
+        ],
+        reason: reason || 'Remoção de rota contratual da tabela de fretes',
+        severity: 'CRITICAL',
+        actor,
+      });
+    }
+
     try {
       await deleteDoc(doc(dbFirestore, 'routesPricing', id));
     } catch (err) {

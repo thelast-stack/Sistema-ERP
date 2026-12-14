@@ -38,7 +38,11 @@ export const FleetGpsDashboard: React.FC<FleetGpsDashboardProps> = ({
   const [liveStreamLogs, setLiveStreamLogs] = useState<string[]>([]);
   const [isSimRunning, setIsSimRunning] = useState<boolean>(true);
   const [simSpeed, setSimSpeed] = useState<number>(1.0);
-  const [mapMode, setMapMode] = useState<'google' | 'svg'>('google');
+  const [mapMode, setMapMode] = useState<'google' | 'svg'>(() => {
+    const hasKey = Boolean((import.meta as any).env?.VITE_GOOGLE_MAPS_API_KEY);
+    const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    return hasKey && isOnline ? 'google' : 'svg';
+  });
 
   useEffect(() => {
     // Initial fetch
@@ -242,6 +246,7 @@ export const FleetGpsDashboard: React.FC<FleetGpsDashboardProps> = ({
                 telemetryMap={telemetryMap}
                 selectedVehicleId={selectedVehicleId}
                 onSelectVehicle={setSelectedVehicleId}
+                onSwitchToOfflineMap={() => setMapMode('svg')}
               />
             </div>
           ) : (

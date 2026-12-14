@@ -1,11 +1,54 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import fs from 'fs';
+import {createRequire} from 'module';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, type Plugin} from 'vite';
+
+const VIRTUAL_GMAPS_ID = '\0virtual:react-google-maps-offline-fallback';
+
+function hasGoogleMapsSdk(): boolean {
+  try {
+    const req = createRequire(import.meta.url);
+    req.resolve('@vis.gl/react-google-maps');
+    return true;
+  } catch {
+    return fs.existsSync(
+      path.resolve(__dirname, 'node_modules', '@vis.gl', 'react-google-maps', 'package.json'),
+    );
+  }
+}
+
+function googleMapsOfflineFallbackPlugin(): Plugin {
+  const sdkAvailable = hasGoogleMapsSdk();
+  return {
+    name: 'google-maps-offline-fallback',
+    resolveId(id) {
+      if (!sdkAvailable && id === '@vis.gl/react-google-maps') {
+        return VIRTUAL_GMAPS_ID;
+      }
+      return null;
+    },
+    load(id) {
+      if (id === VIRTUAL_GMAPS_ID) {
+        return `
+          import React from 'react';
+          export const APIProvider = ({ children }) => React.createElement(React.Fragment, null, children);
+          export const Map = () => null;
+          Map.__IS_OFFLINE_FALLBACK__ = true;
+          export const AdvancedMarker = () => null;
+          export const Pin = () => null;
+          export const InfoWindow = () => null;
+        `;
+      }
+      return null;
+    },
+  };
+}
 
 export default defineConfig(() => {
   return {
-    plugins: [react(), tailwindcss()],
+    plugins: [react(), tailwindcss(), googleMapsOfflineFallbackPlugin()],
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

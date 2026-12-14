@@ -17,6 +17,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { correlatedDataService } from './correlatedDataService';
+import { auditLogService, computeFieldDiffs } from './auditLogService';
 
 const EMPLOYEES_STORAGE_KEY = 'NEXXUS_EMPLOYEES_REGISTRY_V2';
 
@@ -1389,25 +1390,105 @@ class EmployeeService {
     return newEmp;
   }
 
-  public deleteEmployee(id: string): void {
+  public deleteEmployee(id: string, reason?: string, actor?: Partial<NexxusUser> | null): void {
+    const existing = this.employees.find((e) => e.id === id);
     this.employees = this.employees.filter((e) => e.id !== id);
     this.saveToStorage();
     this.notify();
+    if (existing) {
+      auditLogService.recordChange({
+        module: 'RH',
+        action: 'DELETE',
+        entityType: 'Employee',
+        entityId: existing.id,
+        entityLabel: `${existing.name} (${existing.employeeNumber})`,
+        changes: [
+          {
+            field: 'status',
+            fieldLabel: 'Registo Colaborador',
+            oldValue: `${existing.roleTitle} · ${(existing.baseSalary || 0).toLocaleString('pt-AO')} Kz`,
+            newValue: 'ELIMINADO',
+          },
+        ],
+        reason: reason || 'Remoção de ficha de colaborador no módulo RH',
+        severity: 'CRITICAL',
+        actor,
+      });
+    }
     deleteDoc(doc(dbFirestore, 'employees', id)).catch((e) =>
       console.warn('Erro ao eliminar colaborador no Firestore:', e)
     );
   }
 
-  public updateEmployee(id: string, updates: Partial<NexxusUser>): NexxusUser {
+  public updateEmployee(
+    id: string,
+    updates: Partial<NexxusUser>,
+    reason?: string,
+    actor?: Partial<NexxusUser> | null
+  ): NexxusUser {
     const idx = this.employees.findIndex((e) => e.id === id);
     if (idx < 0) throw new Error('Colaborador não encontrado');
-    const updatedEmp = { ...this.employees[idx], ...updates };
+    const previousEmp = this.employees[idx];
+    const updatedEmp = { ...previousEmp, ...updates };
     this.employees[idx] = updatedEmp;
     this.saveToStorage();
     this.notify();
     setDoc(doc(dbFirestore, 'employees', id), JSON.parse(JSON.stringify(updatedEmp)), {
       merge: true,
     }).catch((e) => console.warn('Erro ao atualizar colaborador no Firestore:', e));
+
+    const diffs = computeFieldDiffs(previousEmp, updatedEmp, {
+      name: 'Nome Completo',
+      roleTitle: 'Cargo / Função',
+      department: 'Departamento',
+      workSector: 'Setor / Local de Trabalho',
+      supervisorName: 'Chefia Direta',
+      contractType: 'Tipo de Contrato',
+      contractEndDate: 'Termo do Contrato',
+      hireDate: 'Data de Admissão',
+      baseSalary: 'Salário Base (Kz)',
+      mealAllowanceAoa: 'Subsídio de Alimentação (Kz)',
+      transportAllowanceAoa: 'Subsídio de Transporte (Kz)',
+      otherAllowancesAoa: 'Outros Subsídios (Kz)',
+      bankName: 'Banco',
+      iban: 'IBAN',
+      idDocumentNumber: 'Bilhete de Identidade (BI)',
+      nifNumber: 'NIF',
+      inssNumber: 'N.º INSS',
+      phone: 'Telefone',
+      email: 'Email',
+      status: 'Estado do Colaborador',
+      hasSystemAccess: 'Acesso ao ERP',
+      accessLevel: 'Nível de Acesso',
+      medicalExamStatus: 'Aptidão Médica',
+      medicalExamExpiryDate: 'Validade Exame Médico',
+      vacationDaysEntitled: 'Dias Férias Direito',
+      vacationDaysTaken: 'Dias Férias Gozados',
+      vacationDaysRemaining: 'Saldo Férias',
+      performanceScore: 'Avaliação Desempenho (0-100)',
+    });
+
+    if (updates.pin !== undefined && updates.pin !== previousEmp.pin) {
+      diffs.push({
+        field: 'pin',
+        fieldLabel: 'PIN / Credencial de Acesso',
+        oldValue: previousEmp.pin ? '••••••' : 'Sem PIN',
+        newValue: updates.pin ? '•••••• (Alterado)' : 'Revogado',
+      });
+    }
+
+    if (diffs.length > 0) {
+      auditLogService.recordChange({
+        module: 'RH',
+        action: 'EDIT',
+        entityType: 'Employee',
+        entityId: updatedEmp.id,
+        entityLabel: `${updatedEmp.name} (${updatedEmp.employeeNumber})`,
+        changes: diffs,
+        reason: reason || 'Atualização de ficha cadastral / salarial / contratual em RH',
+        actor,
+      });
+    }
 
     // Sincronização bidirecional RH -> Operações (A.2): propaga IBAN, banco, salário e carta ao Driver
     if (updatedEmp.role === 'motorista') {
@@ -1449,8 +1530,8 @@ class EmployeeService {
     return updatedEmp;
   }
 
-  public updateUser(id: string, updates: Partial<NexxusUser>): NexxusUser {
-    return this.updateEmployee(id, updates);
+  public updateUser(id: string, updates: Partial<NexxusUser>, reason?: string, actor?: Partial<NexxusUser> | null): NexxusUser {
+    return this.updateEmployee(id, updates, reason, actor);
   }
 
   public getEmployees(): NexxusUser[] {

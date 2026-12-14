@@ -67,6 +67,10 @@ export interface NexxusUser {
   scopeLabel: string;
   scopeDescription: string;
   baseSalary?: number;
+  mealAllowanceAoa?: number;
+  transportAllowanceAoa?: number;
+  otherAllowancesAoa?: number;
+  performanceScore?: number;
   hasSystemAccess?: boolean; // Se true, possui credenciais e acesso ao ERP; se false, é apenas registo de pessoal/RH sem login
   accessLevel?: 'sem_acesso' | 'parcial' | 'pleno'; // Nível de acesso (Apenas Registo, Parcial por Módulo, Pleno)
   credentialAssignedBy?: string; // Nome e ID do responsável do RH/Direção que atribuiu ou restaurou a credencial
@@ -183,6 +187,9 @@ export interface TransportOrder {
   subcontractorName?: string;
   subcontractorCostAoa?: number;
   billedInvoiceId?: string;
+  discountPercent?: number;
+  discountAmountAoa?: number;
+  manualAdjustmentNotes?: string;
 }
 
 export interface Invoice {
@@ -1293,6 +1300,119 @@ export interface CirculationExpense {
   createdBy: string;
   createdAt: string;
 }
+
+/* =========================================================================
+   DOMAIN MODELS: AUDITORIA GLOBAL & ANTI-FRAUDE (CHANGE TRACKING)
+   ========================================================================= */
+
+export type AuditModule =
+  | 'COMERCIAL'
+  | 'TARIFAS'
+  | 'PROFORMA_AGT'
+  | 'RH'
+  | 'FOLHA_SALARIAL'
+  | 'CMMS'
+  | 'ARMAZEM_WMS'
+  | 'FROTA'
+  | 'GOVERNANCA';
+
+export type AuditSeverity = 'NORMAL' | 'SENSITIVE' | 'CRITICAL';
+
+export interface AuditLogChange {
+  field: string;
+  fieldLabel: string;
+  oldValue: string;
+  newValue: string;
+}
+
+export interface GlobalAuditLogEntry {
+  id: string;
+  timestamp: string;
+  module: AuditModule;
+  action: 'EDIT' | 'CREATE' | 'DELETE' | 'APPROVE' | 'STATUS_CHANGE';
+  entityType: string;
+  entityId: string;
+  entityLabel: string;
+  changes: AuditLogChange[];
+  reason?: string;
+  severity: AuditSeverity;
+  actor: {
+    id: string;
+    employeeNumber: string;
+    name: string;
+    role: string;
+    roleTitle: string;
+    department: string;
+  };
+}
+
+/* =========================================================================
+   DOMAIN MODELS: DIREÇÃO ESTRATÉGICA DE RH (RECRUTAMENTO, AVALIAÇÃO, FORMAÇÃO)
+   ========================================================================= */
+
+export interface HrJobOpening {
+  id: string;
+  code?: string;
+  title: string;
+  department: string;
+  location: string;
+  contractType: ContractType;
+  vacanciesCount: number;
+  salaryMinAoa: number;
+  salaryMaxAoa: number;
+  applicantsCount: number;
+  status: 'ABERTA' | 'TRIAGEM' | 'ENTREVISTAS' | 'PROPOSTA' | 'FECHADA';
+  priority: 'NORMAL' | 'ALTA' | 'URGENTE';
+  hiringManager: string;
+  openedAt: string;
+  notes?: string;
+}
+
+export interface HrPerformanceReview {
+  id: string;
+  employeeId: string;
+  employeeNumber: string;
+  employeeName: string;
+  department: string;
+  roleTitle?: string;
+  period: string; // ex: '2026-S2'
+  overallScore: number; // 0-100
+  punctualityScore: number; // 0-100
+  productivityScore: number; // 0-100
+  safetyComplianceScore: number; // 0-100
+  reviewerName: string;
+  recommendation: 'PROMOCAO' | 'BONUS' | 'MANTER' | 'PLANO_MELHORIA';
+  strengths: string;
+  improvementPlan: string;
+  reviewedAt: string;
+}
+
+export interface HrTrainingRecord {
+  id: string;
+  employeeId: string;
+  employeeNumber: string;
+  employeeName: string;
+  department?: string;
+  courseTitle: string;
+  category:
+    | 'CAM_CONDUCAO'
+    | 'TECNICA_CMMS'
+    | 'SEGURANCA_HST'
+    | 'GESTAO_COMERCIAL'
+    | 'CONDUCAO_DEFENSIVA'
+    | 'ADR_PERIGOSAS'
+    | 'MECANICA_CMMS'
+    | 'GESTAO_LGT'
+    | 'OUTROS';
+  provider: string;
+  completionDate: string;
+  expiryDate?: string;
+  hours?: number;
+  costAoa: number;
+  status: 'CONCLUIDA' | 'AGENDADA' | 'A_EXPIRAR' | 'EXPIRADA';
+  certificateCode?: string;
+}
+
 
 
 

@@ -14,6 +14,8 @@ import {
   Activity,
   Scale,
   Boxes,
+  ShieldAlert,
+  BarChart3,
 } from 'lucide-react';
 import {
   Driver,
@@ -22,6 +24,7 @@ import {
   IncidentRecord,
   Invoice,
   MaintenanceRecord,
+  NexxusUser,
   TransportOrder,
   Vehicle,
 } from '../../types';
@@ -32,7 +35,9 @@ import { subcontractorService } from '../../services/subcontractorService';
 import { circulationExpenseService } from '../../services/circulationExpenseService';
 import { cashAdvanceService } from '../../services/cashAdvanceService';
 import { warehouseService } from '../../services/warehouseService';
+import { auditLogService } from '../../services/auditLogService';
 import { db } from '../../services/storage';
+import { AuditLogPanel } from './AuditLogPanel';
 
 interface DashboardStationProps {
   orders: TransportOrder[];
@@ -42,6 +47,7 @@ interface DashboardStationProps {
   maintenances: MaintenanceRecord[];
   fuelRecords: FuelRecord[];
   incidents: IncidentRecord[];
+  currentUser?: NexxusUser | null;
   onRefresh: () => void;
   onNavigateModule: (id: string) => void;
   showToast: (msg: string) => void;
@@ -60,8 +66,13 @@ export const DashboardStation: React.FC<DashboardStationProps> = ({
   onNavigateModule,
   showToast,
 }) => {
+  const [activeDashboardTab, setActiveDashboardTab] = useState<'executivo' | 'auditoria'>('executivo');
   const [tick, setTick] = useState(0);
   const [payrolls, setPayrolls] = useState<DriverPayrollRecord[]>([]);
+  const [auditLogsCount, setAuditLogsCount] = useState(() => auditLogService.getAll().length);
+  const [auditAlertCount, setAuditAlertCount] = useState(
+    () => auditLogService.getAll().filter((l) => l.severity === 'CRITICAL' || l.severity === 'SENSITIVE').length
+  );
 
   useEffect(() => {
     let mounted = true;
@@ -75,6 +86,11 @@ export const DashboardStation: React.FC<DashboardStationProps> = ({
       });
 
     const bump = () => setTick((t) => t + 1);
+    const refreshAuditCounts = () => {
+      const all = auditLogService.getAll();
+      setAuditLogsCount(all.length);
+      setAuditAlertCount(all.filter((l) => l.severity === 'CRITICAL' || l.severity === 'SENSITIVE').length);
+    };
     const unsubs = [
       agtBillingService.subscribe(bump),
       supplierPayablesService.subscribe(bump),
@@ -82,6 +98,7 @@ export const DashboardStation: React.FC<DashboardStationProps> = ({
       circulationExpenseService.subscribe(bump),
       cashAdvanceService.subscribe(bump),
       warehouseService.subscribe(bump),
+      auditLogService.subscribe(refreshAuditCounts),
     ];
 
     return () => {
@@ -168,6 +185,46 @@ export const DashboardStation: React.FC<DashboardStationProps> = ({
           </div>
         </div>
 
+        {/* Seletor de Abas do Dashboard Executivo (Panorama vs Auditoria Anti-Fraude) */}
+        <div className="mt-4 flex flex-wrap items-center gap-2 font-mono text-xs">
+          <button
+            type="button"
+            onClick={() => setActiveDashboardTab('executivo')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl transition cursor-pointer font-bold ${
+              activeDashboardTab === 'executivo'
+                ? 'bg-amber-500 text-slate-950 shadow-md shadow-amber-500/20'
+                : 'bg-[#151820] border border-[#222731] text-slate-300 hover:text-white hover:bg-[#1B202B]'
+            }`}
+          >
+            <BarChart3 className="h-4 w-4" />
+            <span>Panorama Executivo &amp; Liquidez</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveDashboardTab('auditoria')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl transition cursor-pointer font-bold ${
+              activeDashboardTab === 'auditoria'
+                ? 'bg-rose-500 text-white shadow-md shadow-rose-500/25'
+                : 'bg-[#151820] border border-rose-500/30 text-rose-300 hover:text-white hover:bg-rose-950/30'
+            }`}
+          >
+            <ShieldAlert className="h-4 w-4" />
+            <span>Auditoria &amp; Registo de Alterações</span>
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                activeDashboardTab === 'auditoria'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-rose-500/20 text-rose-300'
+              }`}
+            >
+              {auditLogsCount} {auditAlertCount > 0 ? `· ${auditAlertCount} alerta(s)` : ''}
+            </span>
+          </button>
+        </div>
+
+        {activeDashboardTab === 'executivo' && (
+          <>
         {/* 6 Vital Executive KPIs (100% consolidados com AGT + Operações) */}
         <div className="mt-5 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 font-mono text-center">
           {/* KPI 1 */}
@@ -357,9 +414,14 @@ export const DashboardStation: React.FC<DashboardStationProps> = ({
             </div>
           </div>
         </div>
+          </>
+        )}
       </div>
 
-      {/* COCKPIT EXECUTIVO DE LIQUIDEZ & LIQUIDAÇÃO REAL (100% DINÂMICO — B.1) */}
+      {activeDashboardTab === 'auditoria' ? (
+        <AuditLogPanel showToast={showToast} />
+      ) : (
+      /* COCKPIT EXECUTIVO DE LIQUIDEZ & LIQUIDAÇÃO REAL (100% DINÂMICO — B.1) */
       <div className="rounded-xl border border-sky-500/30 bg-[#121620] p-5 shadow-lg space-y-4 font-mono text-xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#1E2533] pb-3">
           <div>
@@ -538,6 +600,7 @@ export const DashboardStation: React.FC<DashboardStationProps> = ({
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 };

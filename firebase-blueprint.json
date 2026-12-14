@@ -394,6 +394,62 @@
         "status": { "type": "string" }
       },
       "required": ["id", "expenseNumber", "category", "vehicleId", "amountAoa", "status"]
+    },
+    "auditLogs": {
+      "title": "Global Anti-Fraud Audit Logs",
+      "description": "Immutable change log recording who edited what, before/after values, reason, risk level, and timestamp across all ERP modules",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "timestamp": { "type": "string" },
+        "module": { "type": "string" },
+        "action": { "type": "string" },
+        "entityType": { "type": "string" },
+        "entityId": { "type": "string" },
+        "entityLabel": { "type": "string" },
+        "severity": { "type": "string" },
+        "reason": { "type": "string" }
+      },
+      "required": ["id", "timestamp", "module", "action", "entityId", "severity"]
+    },
+    "hrJobOpenings": {
+      "title": "HR Recruitment Job Openings",
+      "description": "Open job positions and recruitment pipeline managed by the HR Director",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "code": { "type": "string" },
+        "title": { "type": "string" },
+        "department": { "type": "string" },
+        "stage": { "type": "string" }
+      },
+      "required": ["id", "code", "title", "stage"]
+    },
+    "hrPerformanceReviews": {
+      "title": "HR Performance Reviews",
+      "description": "Employee KPI performance evaluations and bonus/promotion eligibility",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "employeeId": { "type": "string" },
+        "period": { "type": "string" },
+        "overallScore": { "type": "number" },
+        "status": { "type": "string" }
+      },
+      "required": ["id", "employeeId", "period", "overallScore"]
+    },
+    "hrTrainings": {
+      "title": "HR Training & Certifications",
+      "description": "Mandatory fleet and corporate training certifications (CAM, ADR, HST, CMMS)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "employeeId": { "type": "string" },
+        "courseTitle": { "type": "string" },
+        "category": { "type": "string" },
+        "status": { "type": "string" }
+      },
+      "required": ["id", "employeeId", "courseTitle", "status"]
     }
   },
   "firestore": {
@@ -508,6 +564,22 @@
     "/circulationExpenses/{expenseId}": {
       "schema": "circulationExpenses",
       "description": "Road circulation expenses and OCR receipts"
+    },
+    "/auditLogs/{auditLogId}": {
+      "schema": "auditLogs",
+      "description": "Immutable enterprise audit trail for all edits across pricing, HR, CMMS, WMS, and orders"
+    },
+    "/hrJobOpenings/{jobId}": {
+      "schema": "hrJobOpenings",
+      "description": "Recruitment pipeline and open vacancies"
+    },
+    "/hrPerformanceReviews/{reviewId}": {
+      "schema": "hrPerformanceReviews",
+      "description": "Employee performance evaluations"
+    },
+    "/hrTrainings/{trainingId}": {
+      "schema": "hrTrainings",
+      "description": "Employee training and mandatory certification records"
     }
   }
 }

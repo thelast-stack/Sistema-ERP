@@ -1,13 +1,14 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { APIProvider, Map, AdvancedMarker, Pin, InfoWindow } from '@vis.gl/react-google-maps';
 import { Vehicle, GpsTelemetryPoint } from '../types';
-import { Truck, Navigation, Gauge, Zap } from 'lucide-react';
+import { Navigation, WifiOff } from 'lucide-react';
 
 interface GoogleMapsFleetMapProps {
   vehicles: Vehicle[];
   telemetryMap: Record<string, GpsTelemetryPoint>;
   selectedVehicleId: string;
   onSelectVehicle: (id: string) => void;
+  onSwitchToOfflineMap?: () => void;
 }
 
 export const GoogleMapsFleetMap: React.FC<GoogleMapsFleetMapProps> = ({
@@ -15,9 +16,25 @@ export const GoogleMapsFleetMap: React.FC<GoogleMapsFleetMapProps> = ({
   telemetryMap,
   selectedVehicleId,
   onSelectVehicle,
+  onSwitchToOfflineMap,
 }) => {
-  const apiKey = (import.meta as any).env.VITE_GOOGLE_MAPS_API_KEY || '';
+  const apiKey = (import.meta as any).env?.VITE_GOOGLE_MAPS_API_KEY || '';
+  const isSdkMissing = Boolean((Map as any)?.__IS_OFFLINE_FALLBACK__);
   const [infoWindowVehicleId, setInfoWindowVehicleId] = useState<string | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? navigator.onLine : true,
+  );
+
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
   const selectedVehicle = vehicles.find((v) => v.id === selectedVehicleId) || vehicles[0];
   const selectedTele = selectedVehicle ? telemetryMap[selectedVehicle.id] : undefined;
@@ -26,14 +43,37 @@ export const GoogleMapsFleetMap: React.FC<GoogleMapsFleetMapProps> = ({
     ? { lat: selectedTele.latitude, lng: selectedTele.longitude }
     : { lat: 40.5, lng: -6.5 }; // Central Iberia (Portugal / Spain)
 
-  if (!apiKey) {
+  if (isSdkMissing || !isOnline || !apiKey) {
     return (
       <div className="flex h-[480px] w-full flex-col items-center justify-center rounded-xl border border-amber-500/40 bg-[#12151B] p-6 text-center text-slate-300">
-        <Navigation className="h-10 w-10 text-amber-400 mb-2 animate-bounce" />
-        <h4 className="text-base font-bold text-white">Google Maps API Key Not Configured</h4>
+        {!isOnline ? (
+          <WifiOff className="h-10 w-10 text-amber-400 mb-2" />
+        ) : (
+          <Navigation className="h-10 w-10 text-amber-400 mb-2 animate-bounce" />
+        )}
+        <h4 className="text-base font-bold text-white">
+          {!isOnline
+            ? 'Modo Offline Detetado — Google Maps Indisponível'
+            : isSdkMissing
+            ? 'Pacote Google Maps Não Instalado Localmente'
+            : 'Chave da API Google Maps Não Configurada'}
+        </h4>
         <p className="mt-1 max-w-md text-xs text-slate-400">
-          Please complete the Google Maps API provisioning flow to load the interactive Google Maps satellite and vector fleet telemetry layer.
+          {!isOnline
+            ? 'O Google Maps requer ligação à internet. Utilize o mapa vetorial Corredores SVG para monitorização 100% offline.'
+            : isSdkMissing
+            ? 'Execute "npm install" quando estiver online para instalar @vis.gl/react-google-maps, ou utilize o mapa vetorial offline.'
+            : 'Configure VITE_GOOGLE_MAPS_API_KEY no ficheiro .env para ativar o Google Maps, ou utilize o mapa vetorial Corredores SVG.'}
         </p>
+        {onSwitchToOfflineMap && (
+          <button
+            type="button"
+            onClick={onSwitchToOfflineMap}
+            className="mt-4 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 px-4 py-2 text-xs font-mono font-bold transition cursor-pointer"
+          >
+            Usar Mapa Offline (Corredores SVG)
+          </button>
+        )}
       </div>
     );
   }

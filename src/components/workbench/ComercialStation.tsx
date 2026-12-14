@@ -17,8 +17,12 @@ import {
   Award,
   ArrowRight,
   ShoppingBag,
+  SlidersHorizontal,
+  Percent,
+  ShieldAlert,
+  Save,
 } from 'lucide-react';
-import { RoutePricingEntry, SubcontractorPartner, TransportOrder } from '../../types';
+import { NexxusUser, OrderStatus, RoutePricingEntry, SubcontractorPartner, TransportOrder } from '../../types';
 import { billingService, FreightQuoteCalculation, PricingConfig } from '../../services/billingService';
 import { orderService } from '../../services/orderService';
 import { clientService, ClientCustomer } from '../../services/clientService';
@@ -32,6 +36,7 @@ interface ComercialStationProps {
   onRefresh: () => void;
   onNavigateModule: (id: string) => void;
   showToast: (msg: string) => void;
+  currentUser?: NexxusUser | null;
 }
 
 export const ComercialStation: React.FC<ComercialStationProps> = ({
@@ -39,8 +44,9 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
   onRefresh,
   onNavigateModule,
   showToast,
+  currentUser,
 }) => {
-  const [activeTab, setActiveTab] = useState<'simulador' | 'rotas' | 'clientes' | 'compras'>('simulador');
+  const [activeTab, setActiveTab] = useState<'simulador' | 'tarifas' | 'rotas' | 'clientes' | 'compras'>('simulador');
 
   // Tarifa dinâmica sincronizada
   const [pricingConfig, setPricingConfig] = useState<PricingConfig>(() => billingService.getPricingConfig());
@@ -99,10 +105,43 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
     subcontractors[0]?.id || ''
   );
   const [subcontractorCostAoa, setSubcontractorCostAoa] = useState<number>(1150000);
+  const [discountPercent, setDiscountPercent] = useState<number>(0);
+  const [discountAmountAoa, setDiscountAmountAoa] = useState<number>(0);
+  const [manualAdjustmentNotes, setManualAdjustmentNotes] = useState<string>('');
+
+  // Matriz Global de Tarifas Editável
+  const [pricingDraft, setPricingDraft] = useState<PricingConfig>(() => billingService.getPricingConfig());
+  const [pricingReason, setPricingReason] = useState<string>('');
+  const [savingPricing, setSavingPricing] = useState<boolean>(false);
+
+  // Modal de Edição de Pedido Registado
+  const [editingOrder, setEditingOrder] = useState<TransportOrder | null>(null);
+  const [orderEditForm, setOrderEditForm] = useState({
+    clientName: '',
+    clientTaxId: '',
+    originCity: '',
+    destinationCity: '',
+    distanceKm: 0,
+    cargoDescription: '',
+    cargoWeightTon: 0,
+    cargoType: 'geral' as 'geral' | 'refrigerada' | 'perigosa' | 'expresso',
+    freightBaseValue: 0,
+    fuelSurcharge: 0,
+    tollEstimate: 0,
+    secondContainerFeeAoa: 0,
+    discountPercent: 0,
+    discountAmountAoa: 0,
+    driverBonusAoa: 0,
+    subcontractorCostAoa: 0,
+    status: 'proforma_emitida' as OrderStatus,
+    reason: '',
+  });
+  const [savingOrderEdit, setSavingOrderEdit] = useState(false);
 
   // Route Pricing Manager Form state
   const [showRouteModal, setShowRouteModal] = useState(false);
   const [editingRoute, setEditingRoute] = useState<RoutePricingEntry | null>(null);
+  const [routeReason, setRouteReason] = useState('');
   const [routeForm, setRouteForm] = useState({
     routeCode: '',
     clientTaxId: '5417088921',
@@ -181,8 +220,122 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
 
   const baseProposedAoa = routeTariffOverrideAoa && routeTariffOverrideAoa > 0 ? routeTariffOverrideAoa : quote.subtotal;
   const secondFeeActive = containerMode === 'DUPLO_20_PES' ? secondContainerFeeAoa : 0;
-  const effectiveTotalProposed = baseProposedAoa + secondFeeActive;
-  const operationalCostBenchmark = useSubcontractor ? subcontractorCostAoa : distanceKm * 622;
+  const grossProposedBeforeDiscount = baseProposedAoa + secondFeeActive;
+  const effectiveDiscountAoa = discountAmountAoa > 0
+    ? Math.min(grossProposedBeforeDiscount, Math.round(discountAmountAoa))
+    : Math.round(grossProposedBeforeDiscount * (Math.max(0, Math.min(100, discountPercent)) / 100));
+  const effectiveTotalProposed = Math.max(0, grossProposedBeforeDiscount - effectiveDiscountAoa);
+  const operationalCostBenchmark = useSubcontractor ? subcontractorCostAoa : distanceKm * (pricingConfig.driverCostPerKm + pricingConfig.fleetDepreciationPerKm + pricingConfig.tollRatePerKm + 0.35 * pricingConfig.fuelPricePerLiter);
+
+  const handleSavePricingMatrix = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (savingPricing) return;
+    setSavingPricing(true);
+    try {
+      const actorLabel = currentUser ? `${currentUser.name} (${currentUser.roleTitle})` : 'Direção Comercial';
+      const result = billingService.updatePricingConfig(
+        {
+          baseRatePerKm: Number(pricingDraft.baseRatePerKm),
+          weightSurchargePerTonAbove10: Number(pricingDraft.weightSurchargePerTonAbove10),
+          fuelSurchargeRate: Number(pricingDraft.fuelSurchargeRate),
+          fuelPricePerLiter: Number(pricingDraft.fuelPricePerLiter),
+          tollRatePerKm: Number(pricingDraft.tollRatePerKm),
+          driverCostPerKm: Number(pricingDraft.driverCostPerKm),
+          fleetDepreciationPerKm: Number(pricingDraft.fleetDepreciationPerKm),
+          targetMarginPercent: Number(pricingDraft.targetMarginPercent),
+          cargoMultipliers: {
+            geral: Number(pricingDraft.cargoMultipliers.geral),
+            refrigerada: Number(pricingDraft.cargoMultipliers.refrigerada),
+            perigosa: Number(pricingDraft.cargoMultipliers.perigosa),
+            expresso: Number(pricingDraft.cargoMultipliers.expresso),
+          },
+        },
+        actorLabel,
+        pricingReason.trim() || 'Ajuste de mercado na matriz global de tarifas',
+        currentUser
+      );
+      setPricingConfig(result.updated);
+      setPricingDraft(result.updated);
+      setPricingReason('');
+      showToast(
+        result.changes.length > 0
+          ? `Matriz de tarifas atualizada (${result.changes.length} alterações gravadas na Auditoria)!`
+          : 'Nenhuma alteração detetada nos valores da matriz.'
+      );
+    } catch (err: any) {
+      showToast(`Erro ao atualizar matriz tarifária: ${err?.message || 'falha inesperada'}`);
+    } finally {
+      setSavingPricing(false);
+    }
+  };
+
+  const handleOpenEditOrder = (ord: TransportOrder) => {
+    setEditingOrder(ord);
+    setOrderEditForm({
+      clientName: ord.clientName,
+      clientTaxId: ord.clientTaxId,
+      originCity: ord.originCity,
+      destinationCity: ord.destinationCity,
+      distanceKm: ord.distanceKm,
+      cargoDescription: ord.cargoDescription,
+      cargoWeightTon: ord.cargoWeightTon,
+      cargoType: ord.cargoType,
+      freightBaseValue: ord.freightBaseValue,
+      fuelSurcharge: ord.fuelSurcharge,
+      tollEstimate: ord.tollEstimate,
+      secondContainerFeeAoa: ord.secondContainerFeeAoa || 0,
+      discountPercent: ord.discountPercent || 0,
+      discountAmountAoa: ord.discountAmountAoa || 0,
+      driverBonusAoa: ord.driverBonusAoa || 0,
+      subcontractorCostAoa: ord.subcontractorCostAoa || 0,
+      status: ord.status,
+      reason: '',
+    });
+  };
+
+  const handleSaveOrderEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingOrder || savingOrderEdit) return;
+    if (!orderEditForm.reason.trim()) {
+      showToast('Indique o motivo/justificação da alteração comercial para o registo de auditoria.');
+      return;
+    }
+    setSavingOrderEdit(true);
+    try {
+      await orderService.updateOrder(
+        editingOrder.id,
+        {
+          clientName: orderEditForm.clientName.trim(),
+          clientTaxId: orderEditForm.clientTaxId.trim(),
+          originCity: orderEditForm.originCity.trim(),
+          destinationCity: orderEditForm.destinationCity.trim(),
+          distanceKm: Number(orderEditForm.distanceKm) || 1,
+          cargoDescription: orderEditForm.cargoDescription.trim(),
+          cargoWeightTon: Number(orderEditForm.cargoWeightTon) || 1,
+          cargoType: orderEditForm.cargoType,
+          freightBaseValue: Math.max(0, Number(orderEditForm.freightBaseValue) || 0),
+          fuelSurcharge: Math.max(0, Number(orderEditForm.fuelSurcharge) || 0),
+          tollEstimate: Math.max(0, Number(orderEditForm.tollEstimate) || 0),
+          secondContainerFeeAoa: Math.max(0, Number(orderEditForm.secondContainerFeeAoa) || 0),
+          discountPercent: Math.max(0, Math.min(100, Number(orderEditForm.discountPercent) || 0)),
+          discountAmountAoa: Math.max(0, Number(orderEditForm.discountAmountAoa) || 0),
+          driverBonusAoa: Math.max(0, Number(orderEditForm.driverBonusAoa) || 0),
+          subcontractorCostAoa: Math.max(0, Number(orderEditForm.subcontractorCostAoa) || 0),
+          status: orderEditForm.status,
+          manualAdjustmentNotes: orderEditForm.reason.trim(),
+        },
+        orderEditForm.reason.trim(),
+        currentUser
+      );
+      setEditingOrder(null);
+      onRefresh();
+      showToast(`Pedido ${editingOrder.trackingCode} atualizado e registado na Auditoria Executiva!`);
+    } catch (err: any) {
+      showToast(`Erro ao editar pedido: ${err?.message || 'falha inesperada'}`);
+    } finally {
+      setSavingOrderEdit(false);
+    }
+  };
 
   const handleCreateOrder = async () => {
     if (creating) return;
@@ -237,10 +390,16 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
         driverBonusAoa: useSubcontractor ? 0 : driverBonusAoa,
         expectedConsumptionL100km,
         overrideTotalAmountAoa: routeTariffOverrideAoa || undefined,
+        discountPercent: discountPercent > 0 ? discountPercent : undefined,
+        discountAmountAoa: effectiveDiscountAoa > 0 ? effectiveDiscountAoa : undefined,
+        manualAdjustmentNotes: manualAdjustmentNotes.trim() || undefined,
         subcontractorId: subPartner?.id,
         subcontractorName: subPartner?.name,
         subcontractorCostAoa: subPartner ? subcontractorCostAoa : undefined,
       });
+      setDiscountPercent(0);
+      setDiscountAmountAoa(0);
+      setManualAdjustmentNotes('');
       onRefresh();
       showToast(
         subPartner
@@ -336,27 +495,32 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
     }
     setSavingRoute(true);
     try {
-      await routePricingService.saveRoute({
-        id: editingRoute?.id,
-        routeCode: routeForm.routeCode.trim(),
-        clientTaxId: routeForm.clientTaxId,
-        clientName: routeForm.clientName,
-        originCity: routeForm.originCity.trim(),
-        destinationCity: routeForm.destinationCity.trim(),
-        distanceKm: dist,
-        cargoType: routeForm.cargoType,
-        cargoDescription: routeForm.cargoDescription,
-        defaultFreightAoa: freight,
-        internalDriverBonusAoa: bonus,
-        supportsSecondContainer20ft: routeForm.supportsSecondContainer20ft,
-        secondContainerSurchargeAoa: surcharge,
-        expectedConsumptionL100km: cons,
-        isActive: true,
-        notes: routeForm.notes,
-      });
+      await routePricingService.saveRoute(
+        {
+          id: editingRoute?.id,
+          routeCode: routeForm.routeCode.trim(),
+          clientTaxId: routeForm.clientTaxId,
+          clientName: routeForm.clientName,
+          originCity: routeForm.originCity.trim(),
+          destinationCity: routeForm.destinationCity.trim(),
+          distanceKm: dist,
+          cargoType: routeForm.cargoType,
+          cargoDescription: routeForm.cargoDescription,
+          defaultFreightAoa: freight,
+          internalDriverBonusAoa: bonus,
+          supportsSecondContainer20ft: routeForm.supportsSecondContainer20ft,
+          secondContainerSurchargeAoa: surcharge,
+          expectedConsumptionL100km: cons,
+          isActive: true,
+          notes: routeForm.notes,
+        },
+        routeReason.trim() || undefined,
+        currentUser
+      );
       setShowRouteModal(false);
       setEditingRoute(null);
-      showToast(`Rota contratual ${routeForm.routeCode} guardada na Tabela de Fretes.`);
+      setRouteReason('');
+      showToast(`Rota contratual ${routeForm.routeCode} guardada e auditada na Tabela de Fretes.`);
     } catch (err: any) {
       showToast(`Erro ao guardar rota: ${err?.message || 'falha inesperada'}`);
     } finally {
@@ -400,6 +564,21 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
             <span className="px-1.5 py-0.2 rounded bg-black/30 font-mono text-[10px]">
               {orders.length}
             </span>
+          </button>
+
+          <button
+            onClick={() => {
+              setPricingDraft(billingService.getPricingConfig());
+              setActiveTab('tarifas');
+            }}
+            className={`flex items-center gap-2 px-4 py-2 rounded-lg font-sans font-bold text-xs transition cursor-pointer ${
+              activeTab === 'tarifas'
+                ? 'bg-amber-500 text-slate-950 shadow-lg shadow-amber-900/30'
+                : 'bg-[#182430] text-amber-300 hover:text-white hover:bg-[#26333F] border border-amber-500/35'
+            }`}
+          >
+            <SlidersHorizontal className="h-4 w-4" />
+            <span>Matriz de Tarifas &amp; Mercado</span>
           </button>
 
           <button
@@ -791,6 +970,88 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
                   )}
                 </div>
               </div>
+              {/* Ajuste Comercial de Mercado: Tarifa Negociada & Descontos */}
+              <div className="rounded-lg border border-amber-500/30 bg-[#182430] p-3 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-amber-300 flex items-center gap-1.5">
+                    <Percent className="h-4 w-4 text-amber-400" />
+                    Negociação Comercial &amp; Descontos de Mercado
+                  </span>
+                  <span className="text-[10px] font-mono text-slate-400">Auditado automaticamente</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="text-[10px] text-slate-400 block mb-1">
+                      Preço Negociado Manual (Kz)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="25000"
+                      placeholder={`Auto: ${Math.round(quote.subtotal).toLocaleString('pt-AO')}`}
+                      value={routeTariffOverrideAoa ?? ''}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        if (!raw) {
+                          setRouteTariffOverrideAoa(null);
+                        } else {
+                          const v = Number(raw);
+                          setRouteTariffOverrideAoa(Number.isFinite(v) && v > 0 ? v : null);
+                        }
+                      }}
+                      className="w-full rounded border border-[#26333F] bg-[#0B1119] px-2.5 py-1.5 text-amber-300 font-mono font-bold focus:border-amber-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-slate-400 block mb-1">
+                      Desconto Comercial (%)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={60}
+                      step="0.5"
+                      value={discountPercent}
+                      onChange={(e) => {
+                        const pct = Math.max(0, Math.min(60, Number(e.target.value) || 0));
+                        setDiscountPercent(pct);
+                        setDiscountAmountAoa(Math.round(grossProposedBeforeDiscount * (pct / 100)));
+                      }}
+                      className="w-full rounded border border-[#26333F] bg-[#0B1119] px-2.5 py-1.5 text-rose-300 font-mono font-bold focus:border-rose-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-slate-400 block mb-1">
+                      Desconto Direto (Kz)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="10000"
+                      value={discountAmountAoa}
+                      onChange={(e) => {
+                        const amt = Math.max(0, Number(e.target.value) || 0);
+                        setDiscountAmountAoa(amt);
+                        setDiscountPercent(
+                          grossProposedBeforeDiscount > 0
+                            ? Math.round((amt / grossProposedBeforeDiscount) * 1000) / 10
+                            : 0
+                        );
+                      }}
+                      className="w-full rounded border border-[#26333F] bg-[#0B1119] px-2.5 py-1.5 text-rose-300 font-mono font-bold focus:border-rose-400 focus:outline-none"
+                    />
+                  </div>
+                </div>
+                {(effectiveDiscountAoa > 0 || routeTariffOverrideAoa) && (
+                  <input
+                    type="text"
+                    value={manualAdjustmentNotes}
+                    onChange={(e) => setManualAdjustmentNotes(e.target.value)}
+                    placeholder="Justificação comercial do desconto / preço negociado (registado na auditoria)..."
+                    className="w-full rounded border border-amber-500/30 bg-[#0B1119] px-2.5 py-1.5 text-slate-200 text-[11px] focus:border-amber-400 focus:outline-none"
+                  />
+                )}
+              </div>
             </div>
 
             {/* Pricing Calculation Breakdown */}
@@ -799,13 +1060,13 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
                 <div className="flex justify-between items-center border-b border-[#26333F] pb-2">
                   <span className="font-bold text-white font-sans text-sm">Cotação Estimada</span>
                   <span className="rounded bg-[#5B8FBF]/20 text-[#5B8FBF] px-2 py-0.5 text-[10px] font-bold">
-                    {routeTariffOverrideAoa ? 'Tarifa Contratual' : `${quote.cargoTypeMultiplier}x Matriz`}
+                    {routeTariffOverrideAoa ? 'Tarifa Negociada' : `${quote.cargoTypeMultiplier}x Matriz`}
                   </span>
                 </div>
 
                 {routeTariffOverrideAoa ? (
                   <div className="flex justify-between">
-                    <span className="text-slate-400">Tarifa Contratual Acordada da Rota:</span>
+                    <span className="text-slate-400">Tarifa Negociada / Contratual:</span>
                     <strong className="text-amber-300">
                       {Math.round(routeTariffOverrideAoa).toLocaleString('pt-AO')} Kz
                     </strong>
@@ -841,6 +1102,13 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
                   <div className="flex justify-between text-sky-300">
                     <span>Adicional 2.º Contentor de 20&apos;:</span>
                     <strong>+{Math.round(secondContainerFeeAoa).toLocaleString('pt-AO')} Kz</strong>
+                  </div>
+                )}
+
+                {effectiveDiscountAoa > 0 && (
+                  <div className="flex justify-between text-rose-400">
+                    <span>Desconto Comercial ({discountPercent}%):</span>
+                    <strong>-{Math.round(effectiveDiscountAoa).toLocaleString('pt-AO')} Kz</strong>
                   </div>
                 )}
 
@@ -949,6 +1217,184 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
               </button>
             </div>
           </div>
+        )}
+
+        {/* TAB 1.5: MATRIZ GLOBAL DE TARIFAS & VOLATILIDADE DE MERCADO */}
+        {activeTab === 'tarifas' && (
+          <form onSubmit={handleSavePricingMatrix} className="mt-5 space-y-5 font-sans text-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#26333F] pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <SlidersHorizontal className="h-4 w-4 text-amber-400" />
+                  Matriz Global de Tarifas, Combustível &amp; Multiplicadores de Carga
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Edite livremente os parâmetros do motor de cálculo para acompanhar a volatilidade do mercado. Todas as alterações ficam gravadas na Auditoria Executiva.
+                </p>
+              </div>
+              <div className="text-[11px] font-mono text-slate-400 bg-[#0B1119] border border-[#26333F] rounded-lg px-3 py-1.5">
+                Última atualização: <span className="text-amber-300">{pricingConfig.updatedBy}</span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="rounded-lg border border-[#26333F] bg-[#182430] p-3.5 space-y-1.5">
+                <label className="text-slate-300 font-bold block">Tarifa Base (Kz / km)</label>
+                <input
+                  type="number"
+                  min={100}
+                  step="50"
+                  value={pricingDraft.baseRatePerKm}
+                  onChange={(e) => setPricingDraft({ ...pricingDraft, baseRatePerKm: Number(e.target.value) || 0 })}
+                  className="w-full rounded border border-[#26333F] bg-[#0B1119] px-3 py-2 text-emerald-300 font-mono font-bold text-sm"
+                />
+                <span className="text-[10px] text-slate-400 block">Valor base para carga geral pesada</span>
+              </div>
+
+              <div className="rounded-lg border border-[#26333F] bg-[#182430] p-3.5 space-y-1.5">
+                <label className="text-slate-300 font-bold block">Sobretaxa Combustível (Kz/km)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="10"
+                  value={pricingDraft.fuelSurchargeRate}
+                  onChange={(e) => setPricingDraft({ ...pricingDraft, fuelSurchargeRate: Number(e.target.value) || 0 })}
+                  className="w-full rounded border border-[#26333F] bg-[#0B1119] px-3 py-2 text-amber-300 font-mono font-bold text-sm"
+                />
+                <span className="text-[10px] text-slate-400 block">Compensação Diesel Index no frete</span>
+              </div>
+
+              <div className="rounded-lg border border-[#26333F] bg-[#182430] p-3.5 space-y-1.5">
+                <label className="text-slate-300 font-bold block">Preço Ref. Gasóleo (Kz / L)</label>
+                <input
+                  type="number"
+                  min={50}
+                  step="5"
+                  value={pricingDraft.fuelPricePerLiter}
+                  onChange={(e) => setPricingDraft({ ...pricingDraft, fuelPricePerLiter: Number(e.target.value) || 0 })}
+                  className="w-full rounded border border-[#26333F] bg-[#0B1119] px-3 py-2 text-amber-300 font-mono font-bold text-sm"
+                />
+                <span className="text-[10px] text-slate-400 block">Base de cálculo do custo direto</span>
+              </div>
+
+              <div className="rounded-lg border border-[#26333F] bg-[#182430] p-3.5 space-y-1.5">
+                <label className="text-slate-300 font-bold block">Sobretaxa Peso &gt;10t (Kz/ton)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="500"
+                  value={pricingDraft.weightSurchargePerTonAbove10}
+                  onChange={(e) => setPricingDraft({ ...pricingDraft, weightSurchargePerTonAbove10: Number(e.target.value) || 0 })}
+                  className="w-full rounded border border-[#26333F] bg-[#0B1119] px-3 py-2 text-white font-mono font-bold text-sm"
+                />
+                <span className="text-[10px] text-slate-400 block">Acréscimo por tonelada acima de 10t</span>
+              </div>
+
+              <div className="rounded-lg border border-[#26333F] bg-[#182430] p-3.5 space-y-1.5">
+                <label className="text-slate-300 font-bold block">Portagens &amp; Taxas (Kz/km)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="5"
+                  value={pricingDraft.tollRatePerKm}
+                  onChange={(e) => setPricingDraft({ ...pricingDraft, tollRatePerKm: Number(e.target.value) || 0 })}
+                  className="w-full rounded border border-[#26333F] bg-[#0B1119] px-3 py-2 text-white font-mono font-bold text-sm"
+                />
+              </div>
+
+              <div className="rounded-lg border border-[#26333F] bg-[#182430] p-3.5 space-y-1.5">
+                <label className="text-slate-300 font-bold block">Custo Motorista (Kz/km)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="10"
+                  value={pricingDraft.driverCostPerKm}
+                  onChange={(e) => setPricingDraft({ ...pricingDraft, driverCostPerKm: Number(e.target.value) || 0 })}
+                  className="w-full rounded border border-[#26333F] bg-[#0B1119] px-3 py-2 text-sky-300 font-mono font-bold text-sm"
+                />
+              </div>
+
+              <div className="rounded-lg border border-[#26333F] bg-[#182430] p-3.5 space-y-1.5">
+                <label className="text-slate-300 font-bold block">Depreciação &amp; Pneus (Kz/km)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="10"
+                  value={pricingDraft.fleetDepreciationPerKm}
+                  onChange={(e) => setPricingDraft({ ...pricingDraft, fleetDepreciationPerKm: Number(e.target.value) || 0 })}
+                  className="w-full rounded border border-[#26333F] bg-[#0B1119] px-3 py-2 text-sky-300 font-mono font-bold text-sm"
+                />
+              </div>
+
+              <div className="rounded-lg border border-[#26333F] bg-[#182430] p-3.5 space-y-1.5">
+                <label className="text-slate-300 font-bold block">Margem Líquida Alvo (%)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={80}
+                  step="0.5"
+                  value={pricingDraft.targetMarginPercent}
+                  onChange={(e) => setPricingDraft({ ...pricingDraft, targetMarginPercent: Number(e.target.value) || 0 })}
+                  className="w-full rounded border border-[#26333F] bg-[#0B1119] px-3 py-2 text-purple-300 font-mono font-bold text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-[#26333F] bg-[#182430] p-4 space-y-3">
+              <div className="font-bold text-slate-200 uppercase tracking-wider text-[11px]">
+                Multiplicadores por Modalidade de Carga
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {(['geral', 'refrigerada', 'perigosa', 'expresso'] as const).map((key) => (
+                  <div key={key}>
+                    <label className="text-slate-400 capitalize block mb-1">{key}</label>
+                    <input
+                      type="number"
+                      min={0.5}
+                      max={5}
+                      step="0.05"
+                      value={pricingDraft.cargoMultipliers[key]}
+                      onChange={(e) =>
+                        setPricingDraft({
+                          ...pricingDraft,
+                          cargoMultipliers: {
+                            ...pricingDraft.cargoMultipliers,
+                            [key]: Number(e.target.value) || 1,
+                          },
+                        })
+                      }
+                      className="w-full rounded border border-[#26333F] bg-[#0B1119] px-3 py-2 text-white font-mono font-bold"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-end justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/5 p-4">
+              <div className="flex-1">
+                <label className="text-amber-300 font-bold flex items-center gap-1.5 mb-1">
+                  <ShieldAlert className="h-3.5 w-3.5" />
+                  Motivo / Justificação da Atualização Tarifária (Obrigatório para Auditoria)
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={pricingReason}
+                  onChange={(e) => setPricingReason(e.target.value)}
+                  placeholder="Ex: Reajuste devido à subida do preço do gasóleo / câmbio / campanha sazonal..."
+                  className="w-full rounded border border-amber-500/40 bg-[#0B1119] px-3 py-2 text-white"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={savingPricing}
+                className="inline-flex items-center justify-center gap-2 rounded-lg bg-amber-500 hover:bg-amber-400 px-5 py-2.5 text-xs font-bold text-slate-950 cursor-pointer disabled:opacity-50"
+              >
+                <Save className="h-4 w-4" />
+                <span>{savingPricing ? 'A gravar...' : 'Guardar Matriz & Registar Auditoria'}</span>
+              </button>
+            </div>
+          </form>
         )}
 
         {/* TAB 2: TABELA DE FRETES & ROTAS PRÉ-CADASTRADAS */}
@@ -1194,40 +1640,51 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
                       </span>
                     </td>
                     <td className="p-3 text-right">
-                      {ord.status === 'cotacao' || ord.status === 'proforma_emitida' ? (
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            disabled={approvingOrderId === ord.id}
-                            onClick={() => handleApproveOrder(ord.id)}
-                            className="rounded bg-emerald-500 hover:bg-emerald-400 px-2.5 py-1 text-[11px] font-bold text-slate-950 transition disabled:opacity-50 cursor-pointer shadow-sm flex items-center gap-1"
-                          >
-                            <CheckCircle className="h-3 w-3" />
-                            <span>
-                              {approvingOrderId === ord.id ? 'A aprovar...' : 'Aprovar p/ Operações'}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onNavigateModule('proforma')}
-                            className="rounded bg-[#5B8FBF]/20 border border-[#5B8FBF]/40 hover:bg-[#5B8FBF]/30 px-2 py-1 text-[11px] font-bold text-[#5B8FBF] transition cursor-pointer"
-                          >
-                            Proforma →
-                          </button>
-                        </div>
-                      ) : ord.status === 'pago' ? (
-                        <span className="px-2 py-0.5 rounded bg-purple-500/20 border border-purple-500/30 text-purple-300 font-bold text-[11px]">
-                          ✓ Na Fila de Operações
-                        </span>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/30 text-emerald-400 font-bold text-[11px]">
-                          {ord.status === 'em_transito'
-                            ? 'Em Transporte'
-                            : ord.status === 'faturado'
-                            ? 'Faturado AGT'
-                            : 'Concluído'}
-                        </span>
-                      )}
+                      <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditOrder(ord)}
+                          title="Editar preços, descontos ou dados do pedido (auditado)"
+                          className="rounded bg-amber-500/15 border border-amber-500/40 hover:bg-amber-500/25 px-2 py-1 text-[11px] font-bold text-amber-300 transition cursor-pointer flex items-center gap-1"
+                        >
+                          <Edit2 className="h-3 w-3" />
+                          <span>Editar</span>
+                        </button>
+                        {ord.status === 'cotacao' || ord.status === 'proforma_emitida' ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={approvingOrderId === ord.id}
+                              onClick={() => handleApproveOrder(ord.id)}
+                              className="rounded bg-emerald-500 hover:bg-emerald-400 px-2.5 py-1 text-[11px] font-bold text-slate-950 transition disabled:opacity-50 cursor-pointer shadow-sm flex items-center gap-1"
+                            >
+                              <CheckCircle className="h-3 w-3" />
+                              <span>
+                                {approvingOrderId === ord.id ? 'A aprovar...' : 'Aprovar p/ Operações'}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onNavigateModule('proforma')}
+                              className="rounded bg-[#5B8FBF]/20 border border-[#5B8FBF]/40 hover:bg-[#5B8FBF]/30 px-2 py-1 text-[11px] font-bold text-[#5B8FBF] transition cursor-pointer"
+                            >
+                              Proforma →
+                            </button>
+                          </>
+                        ) : ord.status === 'pago' ? (
+                          <span className="px-2 py-0.5 rounded bg-purple-500/20 border border-purple-500/30 text-purple-300 font-bold text-[11px]">
+                            ✓ Na Fila de Operações
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/30 text-emerald-400 font-bold text-[11px]">
+                            {ord.status === 'em_transito'
+                              ? 'Em Transporte'
+                              : ord.status === 'faturado'
+                              ? 'Faturado AGT'
+                              : 'Concluído'}
+                          </span>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 )))}
@@ -1415,6 +1872,19 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
                 )}
               </div>
 
+              <div>
+                <label className="text-amber-300 font-bold block mb-1">
+                  Motivo / Justificação da Alteração (Registo de Auditoria)
+                </label>
+                <input
+                  type="text"
+                  value={routeReason}
+                  onChange={(e) => setRouteReason(e.target.value)}
+                  placeholder="Ex: Renegociação anual com cliente / ajuste combustível..."
+                  className="w-full rounded border border-amber-500/30 bg-[#0B1119] px-3 py-2 text-white"
+                />
+              </div>
+
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -1429,6 +1899,255 @@ export const ComercialStation: React.FC<ComercialStationProps> = ({
                   className="rounded-lg bg-[#5B8FBF] hover:bg-[#4A7CA9] px-5 py-2 text-white font-bold disabled:opacity-50 cursor-pointer"
                 >
                   {savingRoute ? 'A guardar...' : 'Guardar Rota'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: EDITAR PEDIDO / COTAÇÃO REGISTADA (COM AUDITORIA ANTI-FRAUDE) */}
+      {editingOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 overflow-y-auto">
+          <div className="w-full max-w-3xl rounded-2xl border border-amber-500/40 bg-[#111827] p-6 shadow-2xl space-y-4 font-sans">
+            <div className="flex items-center justify-between border-b border-[#26333F] pb-3">
+              <div>
+                <h3 className="text-base font-bold text-white flex items-center gap-2">
+                  <Edit2 className="h-4 w-4 text-amber-400" />
+                  Editar Pedido Comercial — {editingOrder.trackingCode}
+                </h3>
+                <p className="text-[11px] text-amber-300/90 mt-0.5">
+                  Todas as alterações de frete, descontos ou estado ficam registadas de forma imutável na Auditoria Executiva.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingOrder(null)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveOrderEdit} className="space-y-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="text-slate-400 block mb-1">Cliente</label>
+                  <input
+                    type="text"
+                    required
+                    value={orderEditForm.clientName}
+                    onChange={(e) => setOrderEditForm({ ...orderEditForm, clientName: e.target.value })}
+                    className="w-full rounded border border-[#26333F] bg-[#0B1119] px-3 py-2 text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">NIF Cliente</label>
+                  <input
+                    type="text"
+                    required
+                    value={orderEditForm.clientTaxId}
+                    onChange={(e) => setOrderEditForm({ ...orderEditForm, clientTaxId: e.target.value })}
+                    className="w-full rounded border border-[#26333F] bg-[#0B1119] px-3 py-2 text-white font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="text-slate-400 block mb-1">Origem</label>
+                  <input
+                    type="text"
+                    value={orderEditForm.originCity}
+                    onChange={(e) => setOrderEditForm({ ...orderEditForm, originCity: e.target.value })}
+                    className="w-full rounded border border-[#26333F] bg-[#0B1119] px-3 py-2 text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">Destino</label>
+                  <input
+                    type="text"
+                    value={orderEditForm.destinationCity}
+                    onChange={(e) => setOrderEditForm({ ...orderEditForm, destinationCity: e.target.value })}
+                    className="w-full rounded border border-[#26333F] bg-[#0B1119] px-3 py-2 text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">Distância (km)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={orderEditForm.distanceKm}
+                    onChange={(e) => setOrderEditForm({ ...orderEditForm, distanceKm: Number(e.target.value) || 1 })}
+                    className="w-full rounded border border-[#26333F] bg-[#0B1119] px-3 py-2 text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">Peso (Ton)</label>
+                  <input
+                    type="number"
+                    min={0.5}
+                    step="0.5"
+                    value={orderEditForm.cargoWeightTon}
+                    onChange={(e) => setOrderEditForm({ ...orderEditForm, cargoWeightTon: Number(e.target.value) || 0.5 })}
+                    className="w-full rounded border border-[#26333F] bg-[#0B1119] px-3 py-2 text-white font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-lg border border-[#26333F] bg-[#182430] p-3">
+                <div>
+                  <label className="text-slate-300 font-bold block mb-1">Frete Base (Kz)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="10000"
+                    value={orderEditForm.freightBaseValue}
+                    onChange={(e) => setOrderEditForm({ ...orderEditForm, freightBaseValue: Number(e.target.value) || 0 })}
+                    className="w-full rounded border border-[#26333F] bg-[#0B1119] px-2.5 py-1.5 text-emerald-300 font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-300 font-bold block mb-1">Sobretaxa Comb. (Kz)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="5000"
+                    value={orderEditForm.fuelSurcharge}
+                    onChange={(e) => setOrderEditForm({ ...orderEditForm, fuelSurcharge: Number(e.target.value) || 0 })}
+                    className="w-full rounded border border-[#26333F] bg-[#0B1119] px-2.5 py-1.5 text-amber-300 font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-300 font-bold block mb-1">Portagens/Taxas (Kz)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="2500"
+                    value={orderEditForm.tollEstimate}
+                    onChange={(e) => setOrderEditForm({ ...orderEditForm, tollEstimate: Number(e.target.value) || 0 })}
+                    className="w-full rounded border border-[#26333F] bg-[#0B1119] px-2.5 py-1.5 text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-300 font-bold block mb-1">2.º Contentor (Kz)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="25000"
+                    value={orderEditForm.secondContainerFeeAoa}
+                    onChange={(e) => setOrderEditForm({ ...orderEditForm, secondContainerFeeAoa: Number(e.target.value) || 0 })}
+                    className="w-full rounded border border-[#26333F] bg-[#0B1119] px-2.5 py-1.5 text-sky-300 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-rose-300 font-bold block mb-1">Desconto (%)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={60}
+                    step="0.5"
+                    value={orderEditForm.discountPercent}
+                    onChange={(e) => {
+                      const pct = Math.max(0, Math.min(60, Number(e.target.value) || 0));
+                      const gross =
+                        (Number(orderEditForm.freightBaseValue) || 0) +
+                        (Number(orderEditForm.fuelSurcharge) || 0) +
+                        (Number(orderEditForm.tollEstimate) || 0) +
+                        (Number(orderEditForm.secondContainerFeeAoa) || 0);
+                      setOrderEditForm({
+                        ...orderEditForm,
+                        discountPercent: pct,
+                        discountAmountAoa: Math.round(gross * (pct / 100)),
+                      });
+                    }}
+                    className="w-full rounded border border-rose-500/40 bg-[#0B1119] px-2.5 py-1.5 text-rose-300 font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="text-rose-300 font-bold block mb-1">Desconto Direto (Kz)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="5000"
+                    value={orderEditForm.discountAmountAoa}
+                    onChange={(e) => setOrderEditForm({ ...orderEditForm, discountAmountAoa: Number(e.target.value) || 0 })}
+                    className="w-full rounded border border-rose-500/40 bg-[#0B1119] px-2.5 py-1.5 text-rose-300 font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-300 font-bold block mb-1">Prémio Motorista (Kz)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="5000"
+                    value={orderEditForm.driverBonusAoa}
+                    onChange={(e) => setOrderEditForm({ ...orderEditForm, driverBonusAoa: Number(e.target.value) || 0 })}
+                    className="w-full rounded border border-[#26333F] bg-[#0B1119] px-2.5 py-1.5 text-purple-300 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-300 font-bold block mb-1">Estado do Pedido</label>
+                  <select
+                    value={orderEditForm.status}
+                    onChange={(e) => setOrderEditForm({ ...orderEditForm, status: e.target.value as OrderStatus })}
+                    className="w-full rounded border border-[#26333F] bg-[#0B1119] px-2.5 py-1.5 text-white font-mono"
+                  >
+                    <option value="cotacao">cotacao</option>
+                    <option value="proforma_emitida">proforma_emitida</option>
+                    <option value="pago">pago</option>
+                    <option value="em_transito">em_transito</option>
+                    <option value="entregue">entregue</option>
+                    <option value="faturado">faturado</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-[#26333F] bg-[#0B1119] p-3 flex items-center justify-between font-mono">
+                <span className="text-slate-400">Novo Total Calculado do Frete:</span>
+                <strong className="text-base text-emerald-400">
+                  {Math.max(
+                    0,
+                    Math.round(
+                      (Number(orderEditForm.freightBaseValue) || 0) +
+                        (Number(orderEditForm.fuelSurcharge) || 0) +
+                        (Number(orderEditForm.tollEstimate) || 0) +
+                        (Number(orderEditForm.secondContainerFeeAoa) || 0) -
+                        (Number(orderEditForm.discountAmountAoa) || 0)
+                    )
+                  ).toLocaleString('pt-AO')}{' '}
+                  Kz
+                </strong>
+              </div>
+
+              <div>
+                <label className="text-amber-300 font-bold block mb-1">
+                  Motivo / Justificação da Edição (Obrigatório — Registo de Auditoria)
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={orderEditForm.reason}
+                  onChange={(e) => setOrderEditForm({ ...orderEditForm, reason: e.target.value })}
+                  placeholder="Ex: Desconto negociado para fidelização / correção de distância ou sobretaxa de gasóleo..."
+                  className="w-full rounded border border-amber-500/40 bg-[#0B1119] px-3 py-2 text-white"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingOrder(null)}
+                  className="rounded-lg border border-[#26333F] bg-[#182430] px-4 py-2 text-slate-300 font-bold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingOrderEdit}
+                  className="rounded-lg bg-amber-500 hover:bg-amber-400 px-5 py-2 text-slate-950 font-bold disabled:opacity-50 cursor-pointer"
+                >
+                  {savingOrderEdit ? 'A gravar...' : 'Guardar Alterações & Auditar'}
                 </button>
               </div>
             </form>

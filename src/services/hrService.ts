@@ -6,6 +6,7 @@
 import { Driver, DriverAttendanceRecord, DriverPayrollRecord, NexxusUser } from '../types';
 import { db } from './storage';
 import { employeeService } from './employeeService';
+import { auditLogService, computeFieldDiffs } from './auditLogService';
 
 /**
  * Tabela Oficial de IRT Grupo A — Lei n.º 12/23 de Angola (LGT)
@@ -119,6 +120,45 @@ export class HRService {
     return this.recordAttendance(entry);
   }
 
+  public async updateAttendanceRecord(
+    recordId: string,
+    updates: Partial<DriverAttendanceRecord>,
+    reason?: string,
+    actor?: Partial<NexxusUser> | null
+  ): Promise<DriverAttendanceRecord> {
+    const records = await db.getAttendance();
+    const existing = records.find((r) => r.id === recordId);
+    if (!existing) throw new Error('Registo de assiduidade não encontrado.');
+
+    const updated: DriverAttendanceRecord = { ...existing, ...updates };
+    await db.saveAttendance(updated);
+
+    const diffs = computeFieldDiffs(existing, updated, {
+      status: 'Estado Assiduidade',
+      checkInTime: 'Hora Entrada',
+      checkOutTime: 'Hora Saída',
+      totalWorkedHours: 'Horas Trabalhadas',
+      overtimeHours: 'Horas Extras',
+      nightHours: 'Horas Noturnas',
+      notes: 'Observações',
+    });
+
+    if (diffs.length > 0) {
+      auditLogService.recordChange({
+        module: 'RH',
+        action: 'EDIT',
+        entityType: 'AttendanceRecord',
+        entityId: updated.id,
+        entityLabel: `Ponto ${updated.driverName} (${updated.date})`,
+        changes: diffs,
+        reason: reason || 'Retificação de assiduidade / horas de trabalho em RH',
+        actor,
+      });
+    }
+
+    return updated;
+  }
+
   public async getPayrolls(): Promise<DriverPayrollRecord[]> {
     return db.getPayrolls();
   }
@@ -215,30 +255,206 @@ export class HRService {
     };
   }
 
-  public async processFullMonthPayroll(month: string): Promise<DriverPayrollRecord[]> {
+  public calculatePayrollForEmployee(emp: NexxusUser, month: string): DriverPayrollRecord {
+    const baseSalary = emp.baseSalary || 450000;
+    const mealAllowance = emp.mealAllowanceAoa ?? 65000;
+    const transportAndOther = (emp.transportAllowanceAoa ?? 35000) + (emp.otherAllowancesAoa ?? 0);
+    const overtimeHours = 0;
+    const overtimeAmount = 0;
+    const nightWorkHours = 0;
+    const nightWorkAmount = 0;
+    const ecoBonus = (emp.performanceScore || 85) >= 90 ? 50000 : 0;
+
+    const totalExtras = overtimeAmount + nightWorkAmount + ecoBonus;
+    const socialSecurityTax = Math.round(baseSalary * 0.03);
+    const inssPatronal = Math.round(baseSalary * 0.08);
+    const materiaColetavelIrt = Math.max(0, baseSalary + totalExtras - socialSecurityTax);
+    const irsWithholdingTax = calculateAngolaIrtLei12_23(materiaColetavelIrt);
+    const grossTotal = Math.round(baseSalary + mealAllowance + transportAndOther + totalExtras);
+    const netTotal = Math.round(grossTotal - socialSecurityTax - irsWithholdingTax);
+
+    return {
+      id: `pay-${emp.id}-${month.replace(/\s+/g, '-').toLowerCase()}`,
+      driverId: emp.id,
+      driverName: `${emp.name} (${emp.employeeNumber})`,
+      month,
+      baseSalaryEur: baseSalary,
+      mealAllowanceEur: mealAllowance,
+      diemInternationalEur: transportAndOther,
+      overtimeHours,
+      overtimeAmountEur: overtimeAmount,
+      nightWorkHours,
+      nightWorkAmountEur: nightWorkAmount,
+      ecoBonusEur: ecoBonus,
+      grossTotalEur: grossTotal,
+      socialSecurityTaxEur: socialSecurityTax,
+      inssPatronalAoa: inssPatronal,
+      irsWithholdingTaxEur: irsWithholdingTax,
+      netTotalEur: netTotal,
+      employeeIban: emp.iban,
+      employeeBankName: emp.bankName,
+      status: 'PROCESSADO',
+      paymentDate: new Date().toISOString().slice(0, 10),
+    };
+  }
+
+  public async processFullMonthPayroll(month: string, includeAllEmployees: boolean = true): Promise<DriverPayrollRecord[]> {
     const drivers = await db.getDrivers();
     const records: DriverPayrollRecord[] = [];
+    const processedEmployeeIds = new Set<string>();
+    const processedNames = new Set<string>();
 
     for (const drv of drivers) {
       const rec = await this.calculatePayrollForDriver(drv, month);
       await db.savePayroll(rec);
       records.push(rec);
+      const linked = this.resolveEmployeeForDriver(drv.employeeId || drv.id, drv.name, drv.employeeNumber);
+      if (linked) processedEmployeeIds.add(linked.id);
+      processedNames.add(drv.name.trim().toLowerCase());
+    }
+
+    if (includeAllEmployees) {
+      const employees = employeeService.getAll().filter((e) => e.status === 'ativo');
+      for (const emp of employees) {
+        if (processedEmployeeIds.has(emp.id) || processedNames.has(emp.name.trim().toLowerCase())) {
+          continue;
+        }
+        const rec = this.calculatePayrollForEmployee(emp, month);
+        await db.savePayroll(rec);
+        records.push(rec);
+      }
     }
 
     return records;
   }
 
-  public async processMonthlyPayrolls(month: string): Promise<DriverPayrollRecord[]> {
-    return this.processFullMonthPayroll(month);
+  public async processMonthlyPayrolls(month: string, includeAllEmployees: boolean = true): Promise<DriverPayrollRecord[]> {
+    return this.processFullMonthPayroll(month, includeAllEmployees);
   }
 
-  public async markPayrollPaid(payrollId: string): Promise<DriverPayrollRecord> {
+  /**
+   * Permite ao Diretor de RH / Diretor Geral editar qualquer verba salarial de um recibo
+   * (Salário Base, Subsídios/Diárias, Horas Extras, Noturno, Prémios/Bónus, Estado),
+   * recalculando automaticamente INSS (3% + 8% Patronal), IRT Lei 12/23, Bruto e Líquido,
+   * com registo obrigatório no Audit Log imutável.
+   */
+  public async updatePayrollRecord(
+    payrollId: string,
+    updates: Partial<DriverPayrollRecord>,
+    reason?: string,
+    actor?: Partial<NexxusUser> | null
+  ): Promise<DriverPayrollRecord> {
+    const records = await db.getPayrolls();
+    const existing = records.find((p) => p.id === payrollId);
+    if (!existing) throw new Error('Recibo salarial não encontrado.');
+
+    const baseSalary = updates.baseSalaryEur !== undefined ? Number(updates.baseSalaryEur) || 0 : existing.baseSalaryEur;
+    const mealAllowance = updates.mealAllowanceEur !== undefined ? Number(updates.mealAllowanceEur) || 0 : existing.mealAllowanceEur;
+    const diem = updates.diemInternationalEur !== undefined ? Number(updates.diemInternationalEur) || 0 : existing.diemInternationalEur;
+    const overtimeHours = updates.overtimeHours !== undefined ? Number(updates.overtimeHours) || 0 : existing.overtimeHours;
+    const nightWorkHours = updates.nightWorkHours !== undefined ? Number(updates.nightWorkHours) || 0 : existing.nightWorkHours;
+    const hourlyRate = baseSalary / 160.0;
+
+    const overtimeAmount =
+      updates.overtimeAmountEur !== undefined
+        ? Math.round(Number(updates.overtimeAmountEur) || 0)
+        : updates.overtimeHours !== undefined
+        ? Math.round(overtimeHours * hourlyRate * 1.5)
+        : existing.overtimeAmountEur;
+
+    const nightWorkAmount =
+      updates.nightWorkAmountEur !== undefined
+        ? Math.round(Number(updates.nightWorkAmountEur) || 0)
+        : updates.nightWorkHours !== undefined
+        ? Math.round(nightWorkHours * hourlyRate * 0.25)
+        : existing.nightWorkAmountEur;
+
+    const ecoBonus = updates.ecoBonusEur !== undefined ? Math.round(Number(updates.ecoBonusEur) || 0) : existing.ecoBonusEur;
+
+    const totalExtras = overtimeAmount + nightWorkAmount + ecoBonus;
+    const socialSecurityTax = Math.round(baseSalary * 0.03);
+    const inssPatronal = Math.round(baseSalary * 0.08);
+    const materiaColetavelIrt = Math.max(0, baseSalary + totalExtras - socialSecurityTax);
+    const irsWithholdingTax = calculateAngolaIrtLei12_23(materiaColetavelIrt);
+    const grossTotal = Math.round(baseSalary + mealAllowance + diem + totalExtras);
+    const netTotal = Math.round(grossTotal - socialSecurityTax - irsWithholdingTax);
+
+    const updated: DriverPayrollRecord = {
+      ...existing,
+      ...updates,
+      baseSalaryEur: baseSalary,
+      mealAllowanceEur: mealAllowance,
+      diemInternationalEur: diem,
+      overtimeHours,
+      overtimeAmountEur: overtimeAmount,
+      nightWorkHours,
+      nightWorkAmountEur: nightWorkAmount,
+      ecoBonusEur: ecoBonus,
+      socialSecurityTaxEur: socialSecurityTax,
+      inssPatronalAoa: inssPatronal,
+      irsWithholdingTaxEur: irsWithholdingTax,
+      grossTotalEur: grossTotal,
+      netTotalEur: netTotal,
+    };
+
+    await db.savePayroll(updated);
+
+    const diffs = computeFieldDiffs(existing, updated, {
+      baseSalaryEur: 'Salário Base (Kz)',
+      mealAllowanceEur: 'Subsídio Alimentação (Kz)',
+      diemInternationalEur: 'Diárias / Outros Subsídios (Kz)',
+      overtimeHours: 'Horas Extras (h)',
+      overtimeAmountEur: 'Valor Horas Extras (Kz)',
+      nightWorkHours: 'Horas Noturnas (h)',
+      nightWorkAmountEur: 'Adicional Noturno (Kz)',
+      ecoBonusEur: 'Prémio / Bónus (Kz)',
+      socialSecurityTaxEur: 'INSS Trabalhador 3% (Kz)',
+      irsWithholdingTaxEur: 'Retenção IRT 12/23 (Kz)',
+      grossTotalEur: 'Total Bruto (Kz)',
+      netTotalEur: 'Salário Líquido (Kz)',
+      status: 'Estado do Recibo',
+    });
+
+    if (diffs.length > 0) {
+      auditLogService.recordChange({
+        module: 'FOLHA_SALARIAL',
+        action: 'EDIT',
+        entityType: 'PayrollRecord',
+        entityId: updated.id,
+        entityLabel: `Recibo ${updated.driverName} (${updated.month})`,
+        changes: diffs,
+        reason: reason || 'Ajuste de verbas na Folha Salarial IRT/INSS',
+        severity: 'CRITICAL',
+        actor,
+      });
+    }
+
+    return updated;
+  }
+
+  public async markPayrollPaid(payrollId: string, actor?: Partial<NexxusUser> | null): Promise<DriverPayrollRecord> {
     const records = await db.getPayrolls();
     const item = records.find((p) => p.id === payrollId);
     if (!item) throw new Error('Recibo de vencimento não encontrado');
+    const prevStatus = item.status;
     item.status = 'PAGO';
     item.paymentDate = new Date().toISOString().slice(0, 10);
     await db.savePayroll(item);
+
+    auditLogService.recordChange({
+      module: 'FOLHA_SALARIAL',
+      action: 'STATUS_CHANGE',
+      entityType: 'PayrollRecord',
+      entityId: item.id,
+      entityLabel: `Recibo ${item.driverName} (${item.month})`,
+      changes: [
+        { field: 'status', fieldLabel: 'Estado Pagamento', oldValue: prevStatus, newValue: 'PAGO' },
+        { field: 'netTotalEur', fieldLabel: 'Valor Liquidado (Kz)', oldValue: '—', newValue: item.netTotalEur.toLocaleString('pt-AO') },
+      ],
+      reason: 'Confirmação de liquidação salarial',
+      actor,
+    });
+
     return item;
   }
 

@@ -24,6 +24,10 @@ import {
   Download,
   History,
   MessageSquare,
+  Edit2,
+  Trash2,
+  X,
+  ShieldCheck,
 } from 'lucide-react';
 import { printElement, downloadDocumentPdf } from '../../utils/printDocument';
 import {
@@ -33,6 +37,7 @@ import {
   CmmsTechnician,
   HeavyVehicleSystem,
   MaintenanceRecord,
+  NexxusUser,
   Vehicle,
 } from '../../types';
 import { fleetService } from '../../services/fleetService';
@@ -42,6 +47,7 @@ import { warehouseService } from '../../services/warehouseService';
 interface ManutencaoStationProps {
   vehicles: Vehicle[];
   maintenances: MaintenanceRecord[];
+  currentUser?: NexxusUser | null;
   onRefresh: () => void;
   onNavigateModule: (id: string) => void;
   showToast: (msg: string) => void;
@@ -68,6 +74,7 @@ const COMMON_SPARE_PARTS = [
 export const ManutencaoStation: React.FC<ManutencaoStationProps> = ({
   vehicles,
   maintenances,
+  currentUser,
   onRefresh,
   onNavigateModule,
   showToast,
@@ -80,6 +87,119 @@ export const ManutencaoStation: React.FC<ManutencaoStationProps> = ({
   const [activeFilter, setActiveFilter] = useState<'TODAS' | 'VOR' | 'EM_EXECUCAO' | 'CONCLUIDA'>('TODAS');
   const [showNewModal, setShowNewModal] = useState(false);
   const [closingOs, setClosingOs] = useState(false);
+
+  // Edit Work Order Modal State (Auditável)
+  const [editingOs, setEditingOs] = useState<MaintenanceRecord | null>(null);
+  const [editDesc, setEditDesc] = useState('');
+  const [editType, setEditType] = useState<MaintenanceRecord['type']>('CORRETIVA');
+  const [editPriority, setEditPriority] = useState<NonNullable<MaintenanceRecord['priority']>>('MEDIA');
+  const [editStatus, setEditStatus] = useState<MaintenanceRecord['status']>('EM_EXECUCAO');
+  const [editSystem, setEditSystem] = useState<HeavyVehicleSystem>('PNEUMATICA_TRAVAGEM');
+  const [editDtc, setEditDtc] = useState('');
+  const [editSymptoms, setEditSymptoms] = useState('');
+  const [editRootCause, setEditRootCause] = useState('');
+  const [editRecommended, setEditRecommended] = useState('');
+  const [editTechId, setEditTechId] = useState('');
+  const [editTechHours, setEditTechHours] = useState(0);
+  const [editTechRate, setEditTechRate] = useState(15000);
+  const [editParts, setEditParts] = useState<CmmsSparePart[]>([]);
+  const [editRealCost, setEditRealCost] = useState<number | ''>('');
+  const [editReason, setEditReason] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  // Keep selectedOs in sync after refresh
+  useEffect(() => {
+    if (selectedOs) {
+      const fresh = maintenances.find((m) => m.id === selectedOs.id);
+      if (fresh) setSelectedOs(fresh);
+    } else if (maintenances.length > 0) {
+      setSelectedOs(maintenances[0]);
+    }
+  }, [maintenances]);
+
+  const openEditOsModal = (os: MaintenanceRecord) => {
+    setEditingOs(os);
+    setEditDesc(os.description || '');
+    setEditType(os.type);
+    setEditPriority(os.priority || 'MEDIA');
+    setEditStatus(os.status);
+    setEditSystem((os.diagnostic?.affectedSystem as HeavyVehicleSystem) || 'PNEUMATICA_TRAVAGEM');
+    setEditDtc(os.diagnostic?.dtcErrorCode || '');
+    setEditSymptoms(os.diagnostic?.symptoms || '');
+    setEditRootCause(os.diagnostic?.rootCause || '');
+    setEditRecommended(os.diagnostic?.recommendedAction || '');
+    setEditTechId(os.technician?.id || availableTechs[0]?.id || 'tech-01');
+    setEditTechHours(os.technician?.hoursWorked ?? 4);
+    setEditTechRate(os.technician?.hourlyRateEur ?? 15000);
+    setEditParts((os.spareParts || []).map((p) => ({ ...p })));
+    setEditRealCost(os.realCost ?? os.actualCost ?? os.estimatedCost ?? '');
+    setEditReason('');
+  };
+
+  const handleSaveEditOs = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingOs) return;
+    if (!editReason.trim()) {
+      showToast('Indique o motivo da alteração para registo no Audit Log.');
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      const techTemplate = availableTechs.find((t) => t.id === editTechId) || editingOs.technician;
+      const updatedTech: CmmsTechnician = {
+        id: techTemplate?.id || editTechId || 'tech-01',
+        name: techTemplate?.name || 'Técnico Oficina',
+        employeeNumber: techTemplate?.employeeNumber,
+        specialty: techTemplate?.specialty || 'Mecânica Pesados',
+        hourlyRateEur: Number(editTechRate) || 0,
+        hoursWorked: Number(editTechHours) || 0,
+        isRegisteredEmployee: techTemplate?.isRegisteredEmployee ?? true,
+      };
+      const normalizedParts = editParts.map((p) => ({
+        ...p,
+        quantity: Number(p.quantity) || 0,
+        unitCostEur: Number(p.unitCostEur) || 0,
+        totalCostEur: Math.round((Number(p.quantity) || 0) * (Number(p.unitCostEur) || 0)),
+      }));
+      const computedSum =
+        normalizedParts.reduce((s, p) => s + p.totalCostEur, 0) +
+        Math.round(updatedTech.hoursWorked * updatedTech.hourlyRateEur);
+      const finalRealCost = editRealCost === '' ? computedSum : Number(editRealCost);
+
+      const updated = await fleetService.updateMaintenanceOrder(
+        editingOs.id,
+        {
+          description: editDesc.trim(),
+          type: editType,
+          priority: editPriority,
+          status: editStatus,
+          diagnostic: {
+            affectedSystem: editSystem,
+            dtcErrorCode: editDtc.trim(),
+            symptoms: editSymptoms.trim(),
+            rootCause: editRootCause.trim(),
+            recommendedAction: editRecommended.trim(),
+          },
+          technician: updatedTech,
+          spareParts: normalizedParts,
+          estimatedCost: computedSum > 0 ? computedSum : finalRealCost,
+          realCost: finalRealCost,
+          actualCost: finalRealCost,
+        },
+        editReason.trim(),
+        currentUser
+      );
+
+      setSelectedOs(updated);
+      setEditingOs(null);
+      onRefresh();
+      showToast(`✓ Ordem de Trabalho ${updated.orderNumber || updated.id} atualizada e registada no Audit Log.`);
+    } catch (err: any) {
+      showToast(`Erro ao atualizar OT: ${err?.message || 'falha inesperada'}`);
+    } finally {
+      setSavingEdit(false);
+    }
+  };
 
   // Form State for New Work Order
   const [formVehicleId, setFormVehicleId] = useState(vehicles[0]?.id || '');
@@ -528,11 +648,22 @@ export const ManutencaoStation: React.FC<ManutencaoStationProps> = ({
                     </h3>
                   </div>
 
-                  <div className="text-right">
-                    <span className="text-[10.5px] text-slate-400 block">Orçamento Total</span>
-                    <strong className="text-lg text-amber-400">
-                      {Math.round(selectedOs.realCost || selectedOs.actualCost || selectedOs.estimatedCost).toLocaleString('pt-AO')} Kz
-                    </strong>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => openEditOsModal(selectedOs)}
+                      className="rounded-lg border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 px-3 py-1.5 text-amber-300 font-bold text-xs transition cursor-pointer flex items-center gap-1.5"
+                      title="Editar descrição, diagnóstico, horas técnicas, peças e custos desta Ordem de Trabalho"
+                    >
+                      <Edit2 className="h-3.5 w-3.5" />
+                      <span>Editar OT</span>
+                    </button>
+                    <div className="text-right">
+                      <span className="text-[10.5px] text-slate-400 block">Orçamento Total</span>
+                      <strong className="text-lg text-amber-400">
+                        {Math.round(selectedOs.realCost || selectedOs.actualCost || selectedOs.estimatedCost).toLocaleString('pt-AO')} Kz
+                      </strong>
+                    </div>
                   </div>
                 </div>
 
@@ -1785,6 +1916,349 @@ export const ManutencaoStation: React.FC<ManutencaoStationProps> = ({
                   </div>
                 )}
               </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* MODAL DE EDIÇÃO COMPLETA DA ORDEM DE TRABALHO CMMS (COM AUDITORIA ANTI-FRAUDE) */}
+      {editingOs && (() => {
+        const livePartsSum = editParts.reduce((s, p) => s + (Number(p.quantity) || 0) * (Number(p.unitCostEur) || 0), 0);
+        const liveLaborSum = Math.round((Number(editTechHours) || 0) * (Number(editTechRate) || 0));
+        const liveComputedTotal = Math.round(livePartsSum + liveLaborSum);
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
+            <div className="w-full max-w-3xl rounded-2xl border border-amber-500/40 bg-[#121A24] p-6 shadow-2xl space-y-5 my-6 font-mono text-xs max-h-[92vh] overflow-y-auto">
+              <div className="flex items-start justify-between border-b border-[#243244] pb-3">
+                <div>
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px] font-bold uppercase">
+                    <ShieldCheck className="h-3 w-3" /> Edição Auditada CMMS · Registo Imutável
+                  </span>
+                  <h3 className="text-base font-bold text-white font-sans mt-1">
+                    Editar Ordem de Trabalho {editingOs.orderNumber || editingOs.id}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditingOs(null)}
+                  className="text-slate-400 hover:text-white p-1 cursor-pointer"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveEditOs} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[10.5px] text-slate-400 mb-1">Tipo de Manutenção</label>
+                    <select
+                      value={editType}
+                      onChange={(e) => setEditType(e.target.value as MaintenanceRecord['type'])}
+                      className="w-full rounded-lg border border-[#26333F] bg-[#0B1119] px-3 py-2 text-white"
+                    >
+                      <option value="PREVENTIVA">PREVENTIVA</option>
+                      <option value="CORRETIVA">CORRETIVA</option>
+                      <option value="EMERGENCIA">EMERGENCIA</option>
+                      <option value="PREDITIVA">PREDITIVA</option>
+                      <option value="INSPECAO_TACOGRAFO">INSPECAO_TACOGRAFO</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10.5px] text-slate-400 mb-1">Prioridade</label>
+                    <select
+                      value={editPriority}
+                      onChange={(e) => setEditPriority(e.target.value as NonNullable<MaintenanceRecord['priority']>)}
+                      className="w-full rounded-lg border border-[#26333F] bg-[#0B1119] px-3 py-2 text-white"
+                    >
+                      <option value="BAIXA">BAIXA</option>
+                      <option value="MEDIA">MEDIA</option>
+                      <option value="ALTA">ALTA</option>
+                      <option value="VEICULO_IMOBILIZADO_VOR">VEICULO_IMOBILIZADO_VOR</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10.5px] text-slate-400 mb-1">Estado da OT</label>
+                    <select
+                      value={editStatus}
+                      onChange={(e) => setEditStatus(e.target.value as MaintenanceRecord['status'])}
+                      className="w-full rounded-lg border border-[#26333F] bg-[#0B1119] px-3 py-2 text-white"
+                    >
+                      <option value="SOLICITADA">SOLICITADA</option>
+                      <option value="EM_EXECUCAO">EM_EXECUCAO</option>
+                      <option value="CONCLUIDA">CONCLUIDA</option>
+                      <option value="CANCELADA">CANCELADA</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[10.5px] text-slate-400 mb-1">Descrição da Intervenção *</label>
+                  <input
+                    type="text"
+                    required
+                    value={editDesc}
+                    onChange={(e) => setEditDesc(e.target.value)}
+                    className="w-full rounded-lg border border-[#26333F] bg-[#0B1119] px-3 py-2 text-white font-sans"
+                  />
+                </div>
+
+                {/* Diagnóstico */}
+                <div className="rounded-xl border border-[#26333F] bg-[#0F1722] p-3.5 space-y-3">
+                  <div className="text-[11px] font-bold text-[#E2711D] uppercase">Diagnóstico Técnico &amp; DTC</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[10px] text-slate-400 mb-1">Sistema Afetado</label>
+                      <select
+                        value={editSystem}
+                        onChange={(e) => setEditSystem(e.target.value as HeavyVehicleSystem)}
+                        className="w-full rounded-lg border border-[#26333F] bg-[#0B1119] px-2.5 py-1.5 text-white text-xs"
+                      >
+                        {HEAVY_SYSTEMS.map((s) => (
+                          <option key={s.id} value={s.id}>{s.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-400 mb-1">Código DTC / OBD</label>
+                      <input
+                        type="text"
+                        value={editDtc}
+                        onChange={(e) => setEditDtc(e.target.value)}
+                        className="w-full rounded-lg border border-[#26333F] bg-[#0B1119] px-2.5 py-1.5 text-rose-300"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-400 mb-1">Sintomas</label>
+                      <input
+                        type="text"
+                        value={editSymptoms}
+                        onChange={(e) => setEditSymptoms(e.target.value)}
+                        className="w-full rounded-lg border border-[#26333F] bg-[#0B1119] px-2.5 py-1.5 text-white font-sans"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-400 mb-1">Causa-Raiz</label>
+                      <input
+                        type="text"
+                        value={editRootCause}
+                        onChange={(e) => setEditRootCause(e.target.value)}
+                        className="w-full rounded-lg border border-[#26333F] bg-[#0B1119] px-2.5 py-1.5 text-white font-sans"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">Ação Recomendada / Reparação</label>
+                    <input
+                      type="text"
+                      value={editRecommended}
+                      onChange={(e) => setEditRecommended(e.target.value)}
+                      className="w-full rounded-lg border border-[#26333F] bg-[#0B1119] px-2.5 py-1.5 text-white font-sans"
+                    />
+                  </div>
+                </div>
+
+                {/* Técnico & Mão-de-Obra */}
+                <div className="rounded-xl border border-[#26333F] bg-[#0F1722] p-3.5 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-purple-300 uppercase">Técnico &amp; Mão-de-Obra (HH)</span>
+                    <span className="text-emerald-400 font-bold">Mão-de-Obra: {liveLaborSum.toLocaleString('pt-AO')} Kz</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[10px] text-slate-400 mb-1">Mecânico Responsável</label>
+                      <select
+                        value={editTechId}
+                        onChange={(e) => {
+                          setEditTechId(e.target.value);
+                          const found = availableTechs.find((t) => t.id === e.target.value);
+                          if (found) setEditTechRate(found.hourlyRateEur);
+                        }}
+                        className="w-full rounded-lg border border-[#26333F] bg-[#0B1119] px-2.5 py-1.5 text-white"
+                      >
+                        {availableTechs.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name} ({t.employeeNumber || 'MEC'})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-400 mb-1">Horas Trabalhadas (h)</label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="0"
+                        value={editTechHours}
+                        onChange={(e) => setEditTechHours(Number(e.target.value))}
+                        className="w-full rounded-lg border border-[#26333F] bg-[#0B1119] px-2.5 py-1.5 text-white font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-400 mb-1">Taxa Horária (Kz/h)</label>
+                      <input
+                        type="number"
+                        step="500"
+                        min="0"
+                        value={editTechRate}
+                        onChange={(e) => setEditTechRate(Number(e.target.value))}
+                        className="w-full rounded-lg border border-[#26333F] bg-[#0B1119] px-2.5 py-1.5 text-emerald-300 font-bold"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Peças OEM Editáveis */}
+                <div className="rounded-xl border border-[#26333F] bg-[#0F1722] p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-amber-300 uppercase">
+                      Peças Aplicadas ({editParts.length}) — {Math.round(livePartsSum).toLocaleString('pt-AO')} Kz
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditParts([
+                          ...editParts,
+                          {
+                            id: `part-edit-${Date.now()}`,
+                            name: 'Nova Peça / Consumível',
+                            oemReference: 'OEM-STD',
+                            quantity: 1,
+                            unitCostEur: 25000,
+                            totalCostEur: 25000,
+                          },
+                        ])
+                      }
+                      className="px-2.5 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 font-bold text-[10.5px] cursor-pointer"
+                    >
+                      + Adicionar Peça
+                    </button>
+                  </div>
+
+                  {editParts.length === 0 ? (
+                    <p className="text-slate-500 italic text-[11px]">Nenhuma peça nesta OT.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {editParts.map((part, idx) => (
+                        <div key={part.id} className="grid grid-cols-12 gap-2 items-center bg-[#141E2B] p-2 rounded-lg border border-[#223042]">
+                          <input
+                            type="text"
+                            value={part.name}
+                            onChange={(e) => {
+                              const next = [...editParts];
+                              next[idx] = { ...next[idx], name: e.target.value };
+                              setEditParts(next);
+                            }}
+                            placeholder="Peça"
+                            className="col-span-4 rounded bg-[#0B1119] border border-[#26333F] px-2 py-1 text-white font-sans text-[11px]"
+                          />
+                          <input
+                            type="text"
+                            value={part.oemReference}
+                            onChange={(e) => {
+                              const next = [...editParts];
+                              next[idx] = { ...next[idx], oemReference: e.target.value };
+                              setEditParts(next);
+                            }}
+                            placeholder="Ref OEM"
+                            className="col-span-3 rounded bg-[#0B1119] border border-[#26333F] px-2 py-1 text-slate-300 text-[11px]"
+                          />
+                          <input
+                            type="number"
+                            min="1"
+                            value={part.quantity}
+                            onChange={(e) => {
+                              const q = Number(e.target.value) || 0;
+                              const next = [...editParts];
+                              next[idx] = { ...next[idx], quantity: q, totalCostEur: q * next[idx].unitCostEur };
+                              setEditParts(next);
+                            }}
+                            className="col-span-2 rounded bg-[#0B1119] border border-[#26333F] px-2 py-1 text-white text-center text-[11px]"
+                            title="Quantidade"
+                          />
+                          <input
+                            type="number"
+                            min="0"
+                            step="1000"
+                            value={part.unitCostEur}
+                            onChange={(e) => {
+                              const u = Number(e.target.value) || 0;
+                              const next = [...editParts];
+                              next[idx] = { ...next[idx], unitCostEur: u, totalCostEur: next[idx].quantity * u };
+                              setEditParts(next);
+                            }}
+                            className="col-span-2 rounded bg-[#0B1119] border border-[#26333F] px-2 py-1 text-amber-300 text-right text-[11px]"
+                            title="Preço Unitário (Kz)"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setEditParts(editParts.filter((_, i) => i !== idx))}
+                            className="col-span-1 flex justify-center text-rose-400 hover:text-rose-300 cursor-pointer"
+                            title="Remover peça"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Custo Total & Justificação Obrigatória */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-amber-500/30 bg-amber-950/15 p-3.5">
+                  <div>
+                    <label className="block text-[10.5px] text-amber-300 mb-1">
+                      Custo Real Final da OT (Kz) · Calculado: {liveComputedTotal.toLocaleString('pt-AO')} Kz
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min="0"
+                        step="1000"
+                        value={editRealCost}
+                        onChange={(e) => setEditRealCost(e.target.value === '' ? '' : Number(e.target.value))}
+                        className="w-full rounded-lg border border-amber-500/40 bg-[#0B1119] px-3 py-2 text-amber-300 font-bold"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setEditRealCost(liveComputedTotal)}
+                        className="shrink-0 px-2.5 py-2 rounded-lg bg-[#182430] hover:bg-[#233344] border border-[#26333F] text-slate-200 text-[10px] cursor-pointer"
+                      >
+                        Usar Soma
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[10.5px] text-amber-300 mb-1">
+                      Motivo da Alteração (Obrigatório para Auditoria) *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={editReason}
+                      onChange={(e) => setEditReason(e.target.value)}
+                      placeholder="Ex: Reajuste de preço de peça no mercado / horas extras oficina"
+                      className="w-full rounded-lg border border-amber-500/40 bg-[#0B1119] px-3 py-2 text-white font-sans"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2 border-t border-[#243244]">
+                  <button
+                    type="button"
+                    onClick={() => setEditingOs(null)}
+                    className="px-4 py-2 rounded-lg bg-[#1A2533] hover:bg-[#233144] text-slate-300 font-bold cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingEdit}
+                    className="px-5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold cursor-pointer shadow-lg"
+                  >
+                    {savingEdit ? 'A guardar...' : 'Guardar Alterações & Registar Auditoria'}
+                  </button>
+                </div>
+              </form>
             </div>
           </div>
         );

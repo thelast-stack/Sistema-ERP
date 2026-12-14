@@ -34,6 +34,7 @@ interface EmployeeDossierModalProps {
   employee: NexxusUser;
   onClose: () => void;
   onScheduleVacation?: (emp: NexxusUser) => void;
+  onEditEmployee?: (emp: NexxusUser) => void;
   onSave?: (updated: NexxusUser) => void;
   showToast: (msg: string) => void;
 }
@@ -42,6 +43,7 @@ export const EmployeeDossierModal: React.FC<EmployeeDossierModalProps> = ({
   employee,
   onClose,
   onScheduleVacation,
+  onEditEmployee,
   onSave,
   showToast,
 }) => {
@@ -100,6 +102,20 @@ export const EmployeeDossierModal: React.FC<EmployeeDossierModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
+            {onEditEmployee && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onEditEmployee(employee);
+                }}
+                className="px-3 py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 font-mono font-bold transition cursor-pointer flex items-center gap-1.5"
+                title="Editar ficha cadastral, salário, IBAN e contrato (auditado)"
+              >
+                <Edit2 className="h-4 w-4" />
+                <span>Editar Ficha</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {

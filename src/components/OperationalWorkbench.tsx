@@ -71,7 +71,6 @@ import { ArmazemStation, ArmazemTab } from './workbench/ArmazemStation';
 import { ChecklistStation } from './workbench/ChecklistStation';
 import { PneusStation } from './workbench/PneusStation';
 import { CombustivelStation } from './workbench/CombustivelStation';
-import { MotoristasStation } from './workbench/MotoristasStation';
 import { RHStation, RHStationTab } from './workbench/RHStation';
 import { VideotelemetriaStation } from './workbench/VideotelemetriaStation';
 import { OcorrenciasStation } from './workbench/OcorrenciasStation';
@@ -824,6 +823,7 @@ export const OperationalWorkbench: React.FC<OperationalWorkbenchProps> = ({
         {activeModuleId === 'comercial' && (
           <ComercialStation
             orders={orders}
+            currentUser={currentUser}
             onRefresh={loadData}
             onNavigateModule={onNavigateModule}
             showToast={showToast}
@@ -889,6 +889,7 @@ export const OperationalWorkbench: React.FC<OperationalWorkbenchProps> = ({
           <ManutencaoStation
             vehicles={vehicles}
             maintenances={maintenances}
+            currentUser={currentUser}
             onRefresh={loadData}
             onNavigateModule={onNavigateModule}
             showToast={showToast}
@@ -982,6 +983,7 @@ export const OperationalWorkbench: React.FC<OperationalWorkbenchProps> = ({
             maintenances={maintenances}
             fuelRecords={fuelRecords}
             incidents={incidents}
+            currentUser={currentUser}
             onRefresh={loadData}
             onNavigateModule={handleInternalNavigate}
             showToast={showToast}

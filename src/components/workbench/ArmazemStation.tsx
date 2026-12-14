@@ -31,6 +31,7 @@ import {
   FileText,
   Printer,
   Sparkles,
+  Edit2,
 } from 'lucide-react';
 import {
   WarehouseCategory,
@@ -124,6 +125,7 @@ export const ArmazemStation: React.FC<ArmazemStationProps> = ({
   const [showModalAdjustment, setShowModalAdjustment] = useState(false);
   const [showModalSupplier, setShowModalSupplier] = useState(false);
   const [selectedItemForAction, setSelectedItemForAction] = useState<WarehouseItem | null>(null);
+  const [editingItem, setEditingItem] = useState<WarehouseItem | null>(null);
 
   // Itens filtrados
   const filteredItems = useMemo(() => {
@@ -625,6 +627,15 @@ export const ArmazemStation: React.FC<ArmazemStationProps> = ({
                                 className="p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/30 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                               >
                                 <ArrowUpRight className="h-3.5 w-3.5" />
+                              </button>
+
+                              <button
+                                type="button"
+                                title="Editar Artigo, Preço PMP, Stock e Localização (Auditado)"
+                                onClick={() => setEditingItem(item)}
+                                className="p-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 transition cursor-pointer"
+                              >
+                                <Edit2 className="h-3.5 w-3.5" />
                               </button>
 
                               <button
@@ -1215,6 +1226,23 @@ export const ArmazemStation: React.FC<ArmazemStationProps> = ({
             showToast(msg);
             setShowModalAdjustment(false);
             setSelectedItemForAction(null);
+          }}
+        />
+      )}
+
+      {/* =========================================================================
+          MODAL 3B: EDIÇÃO COMPLETA DE ARTIGO / SKU (COM REGISTO DE AUDITORIA)
+          ========================================================================= */}
+      {editingItem && (
+        <ModalEditarArtigo
+          item={editingItem}
+          suppliers={suppliers}
+          currentUser={currentUser}
+          onClose={() => setEditingItem(null)}
+          onSuccess={(msg) => {
+            showToast(msg);
+            setEditingItem(null);
+            onRefresh?.();
           }}
         />
       )}
@@ -2245,6 +2273,315 @@ const ModalNovoFornecedor: React.FC<ModalNovoFornecedorProps> = ({ onClose, onSu
               className="px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition shadow-lg shadow-emerald-950"
             >
               Salvar Fornecedor
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};
+
+// ============================================================================
+// MODAL EDITAR ARTIGO / SKU NO ARMAZÉM (COM AUDITORIA ANTI-FRAUDE)
+// ============================================================================
+const ModalEditarArtigo: React.FC<{
+  item: WarehouseItem;
+  suppliers: WarehouseSupplier[];
+  currentUser?: NexxusUser | null;
+  onClose: () => void;
+  onSuccess: (msg: string) => void;
+}> = ({ item, suppliers, currentUser, onClose, onSuccess }) => {
+  const [sku, setSku] = useState(item.sku);
+  const [name, setName] = useState(item.name);
+  const [oemReference, setOemReference] = useState(item.oemReference);
+  const [category, setCategory] = useState<WarehouseCategory>(item.category);
+  const [unit, setUnit] = useState(item.unit);
+  const [warehouse, setWarehouse] = useState(item.location.warehouse);
+  const [aisle, setAisle] = useState(item.location.aisle);
+  const [shelf, setShelf] = useState(item.location.shelf);
+  const [bin, setBin] = useState(item.location.bin);
+  const [currentStock, setCurrentStock] = useState(item.currentStock);
+  const [reservedStock, setReservedStock] = useState(item.reservedStock);
+  const [minStock, setMinStock] = useState(item.minStock);
+  const [maxStock, setMaxStock] = useState(item.maxStock);
+  const [safetyStock, setSafetyStock] = useState(item.safetyStock);
+  const [averageUnitCostAoa, setAverageUnitCostAoa] = useState(item.averageUnitCostAoa);
+  const [lastPurchasePriceAoa, setLastPurchasePriceAoa] = useState(item.lastPurchasePriceAoa);
+  const [preferredSupplierId, setPreferredSupplierId] = useState(item.preferredSupplierId || '');
+  const [reason, setReason] = useState('');
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim() || !sku.trim() || !reason.trim()) return;
+
+    const sup = suppliers.find((s) => s.id === preferredSupplierId);
+    warehouseService.updateItem(
+      item.id,
+      {
+        sku: sku.trim(),
+        name: name.trim(),
+        oemReference: oemReference.trim(),
+        category,
+        unit: unit.trim() as WarehouseItem['unit'],
+        location: {
+          warehouse: warehouse.trim(),
+          aisle: aisle.trim(),
+          shelf: shelf.trim(),
+          bin: bin.trim(),
+        },
+        currentStock: Number(currentStock) || 0,
+        reservedStock: Number(reservedStock) || 0,
+        minStock: Number(minStock) || 0,
+        maxStock: Number(maxStock) || 1,
+        safetyStock: Number(safetyStock) || 0,
+        averageUnitCostAoa: Number(averageUnitCostAoa) || 0,
+        lastPurchasePriceAoa: Number(lastPurchasePriceAoa) || 0,
+        preferredSupplierId: sup?.id || item.preferredSupplierId,
+        preferredSupplierName: sup?.name || item.preferredSupplierName,
+      },
+      reason.trim(),
+      currentUser
+    );
+
+    onSuccess(`✓ Artigo ${sku.trim()} atualizado com sucesso e registado no Audit Log!`);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm overflow-y-auto">
+      <div className="w-full max-w-2xl rounded-2xl border border-cyan-500/40 bg-[#101720] p-6 shadow-2xl space-y-4 my-6 max-h-[92vh] overflow-y-auto">
+        <div className="flex items-center justify-between border-b border-[#212E40] pb-3">
+          <div>
+            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 text-[10px] font-mono font-bold uppercase">
+              <ShieldCheck className="h-3 w-3" /> Edição Auditada WMS · Registo Imutável
+            </span>
+            <h3 className="text-base font-bold text-white mt-1">
+              Editar Artigo: {item.sku}
+            </h3>
+          </div>
+          <button onClick={onClose} className="text-slate-400 hover:text-white p-1 cursor-pointer">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4 text-xs font-mono">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-slate-400 mb-1">Código SKU *</label>
+              <input
+                type="text"
+                required
+                value={sku}
+                onChange={(e) => setSku(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg bg-[#0E151E] border border-[#233042] text-emerald-400 font-bold"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-slate-400 mb-1">Designação do Artigo *</label>
+              <input
+                type="text"
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg bg-[#0E151E] border border-[#233042] text-white font-sans"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-slate-400 mb-1">Referência OEM</label>
+              <input
+                type="text"
+                value={oemReference}
+                onChange={(e) => setOemReference(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg bg-[#0E151E] border border-[#233042] text-slate-200"
+              />
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1">Categoria</label>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value as WarehouseCategory)}
+                className="w-full px-3 py-2 rounded-lg bg-[#0E151E] border border-[#233042] text-white"
+              >
+                <option value="PEÇAS_MOTOR">Peças de Motor</option>
+                <option value="TRAVAGEM_PNEUMATICA">Pneumática &amp; Travões</option>
+                <option value="SUSPENSAO_EIXOS">Suspensão &amp; Eixos</option>
+                <option value="FILTROS_LUBRIFICANTES">Filtros &amp; Lubrificantes</option>
+                <option value="ELETRICA_SENSORES">Elétrica &amp; Sensores</option>
+                <option value="PNEUS_ACESSORIOS">Pneus &amp; Acessórios</option>
+                <option value="FERRAMENTAS_EPIS">Ferramentas &amp; EPIs</option>
+                <option value="CONSUMIVEIS_DIVERSOS">Consumíveis Diversos</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1">Unidade (UN/LT/JG/CX)</label>
+              <input
+                type="text"
+                value={unit}
+                onChange={(e) => setUnit(e.target.value as WarehouseItem['unit'])}
+                className="w-full px-3 py-2 rounded-lg bg-[#0E151E] border border-[#233042] text-white"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div>
+              <label className="block text-slate-400 mb-1">Armazém</label>
+              <input
+                type="text"
+                value={warehouse}
+                onChange={(e) => setWarehouse(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg bg-[#0E151E] border border-[#233042] text-slate-200 font-sans"
+              />
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1">Corredor</label>
+              <input
+                type="text"
+                value={aisle}
+                onChange={(e) => setAisle(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg bg-[#0E151E] border border-[#233042] text-amber-300"
+              />
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1">Estante</label>
+              <input
+                type="text"
+                value={shelf}
+                onChange={(e) => setShelf(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg bg-[#0E151E] border border-[#233042] text-amber-300"
+              />
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1">Bin / Posição</label>
+              <input
+                type="text"
+                value={bin}
+                onChange={(e) => setBin(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg bg-[#0E151E] border border-[#233042] text-amber-300"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+            <div>
+              <label className="block text-slate-400 mb-1">Stock Atual</label>
+              <input
+                type="number"
+                min="0"
+                value={currentStock}
+                onChange={(e) => setCurrentStock(Number(e.target.value))}
+                className="w-full px-3 py-2 rounded-lg bg-[#0E151E] border border-cyan-500/40 text-white font-bold"
+              />
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1">Reservado</label>
+              <input
+                type="number"
+                min="0"
+                value={reservedStock}
+                onChange={(e) => setReservedStock(Number(e.target.value))}
+                className="w-full px-3 py-2 rounded-lg bg-[#0E151E] border border-[#233042] text-slate-200"
+              />
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1">Mínimo</label>
+              <input
+                type="number"
+                min="0"
+                value={minStock}
+                onChange={(e) => setMinStock(Number(e.target.value))}
+                className="w-full px-3 py-2 rounded-lg bg-[#0E151E] border border-[#233042] text-amber-300"
+              />
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1">Máximo</label>
+              <input
+                type="number"
+                min="1"
+                value={maxStock}
+                onChange={(e) => setMaxStock(Number(e.target.value))}
+                className="w-full px-3 py-2 rounded-lg bg-[#0E151E] border border-[#233042] text-slate-200"
+              />
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1">Segurança</label>
+              <input
+                type="number"
+                min="0"
+                value={safetyStock}
+                onChange={(e) => setSafetyStock(Number(e.target.value))}
+                className="w-full px-3 py-2 rounded-lg bg-[#0E151E] border border-[#233042] text-slate-200"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-emerald-300 mb-1">PMP — Custo Médio (Kz)</label>
+              <input
+                type="number"
+                min="0"
+                step="500"
+                value={averageUnitCostAoa}
+                onChange={(e) => setAverageUnitCostAoa(Number(e.target.value))}
+                className="w-full px-3 py-2 rounded-lg bg-[#0E151E] border border-emerald-500/40 text-emerald-400 font-bold"
+              />
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1">Último Preço Compra (Kz)</label>
+              <input
+                type="number"
+                min="0"
+                step="500"
+                value={lastPurchasePriceAoa}
+                onChange={(e) => setLastPurchasePriceAoa(Number(e.target.value))}
+                className="w-full px-3 py-2 rounded-lg bg-[#0E151E] border border-[#233042] text-sky-300 font-bold"
+              />
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1">Fornecedor Preferencial</label>
+              <select
+                value={preferredSupplierId}
+                onChange={(e) => setPreferredSupplierId(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg bg-[#0E151E] border border-[#233042] text-white"
+              >
+                <option value="">Manter atual ({item.preferredSupplierName || 'Nenhum'})</option>
+                {suppliers.map((s) => (
+                  <option key={s.id} value={s.id}>{s.name}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-amber-500/35 bg-amber-950/15 p-3">
+            <label className="block text-amber-300 font-bold mb-1">
+              Motivo da Alteração (Obrigatório para Registo Anti-Fraude) *
+            </label>
+            <input
+              type="text"
+              required
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Ex: Reavaliação de preço fornecedor / correção de inventário / alteração de localização"
+              className="w-full px-3 py-2 rounded-lg bg-[#0E151E] border border-amber-500/40 text-white font-sans"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[#212E40]">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold transition cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              className="px-5 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold transition shadow-lg cursor-pointer"
+            >
+              Guardar Artigo &amp; Registar Auditoria
             </button>
           </div>
         </form>

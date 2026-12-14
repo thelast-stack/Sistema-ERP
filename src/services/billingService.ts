@@ -4,11 +4,12 @@
  * Inclui Gestão Dinâmica de Tarifas e Modalidades pelo Diretor & Copiloto IA
  */
 
-import { AgtCustomer, Invoice, TransportOrder } from '../types';
+import { AgtCustomer, Invoice, NexxusUser, TransportOrder } from '../types';
 import { db } from './storage';
 import { dbFirestore } from './firebase';
 import { doc, setDoc } from 'firebase/firestore';
 import { agtBillingService, SEED_CUSTOMERS_ANGOLA } from './agtBillingService';
+import { auditLogService, computeFieldDiffs } from './auditLogService';
 
 export interface PricingConfig {
   baseRatePerKm: number; // Tarifa base em Kz/km para carga geral pesada
@@ -140,7 +141,9 @@ export class BillingService {
 
   public updatePricingConfig(
     partial: Partial<PricingConfig>,
-    updatedBy: string = 'Diretor Geral / Copiloto IA'
+    updatedBy: string = 'Diretor Geral / Copiloto IA',
+    reason?: string,
+    actor?: Partial<NexxusUser> | null
   ): { updated: PricingConfig; changes: string[] } {
     const changes: string[] = [];
     const prev = this.pricingConfig;
@@ -176,16 +179,58 @@ export class BillingService {
       changes.push(`Taxa de portagens/trânsito alterada de ${prev.tollRatePerKm} Kz para ${partial.tollRatePerKm} Kz/km`);
     }
 
+    if (partial.driverCostPerKm !== undefined && partial.driverCostPerKm !== prev.driverCostPerKm) {
+      changes.push(`Custo de motorista por km alterado de ${prev.driverCostPerKm} Kz para ${partial.driverCostPerKm} Kz/km`);
+    }
+
+    if (partial.fleetDepreciationPerKm !== undefined && partial.fleetDepreciationPerKm !== prev.fleetDepreciationPerKm) {
+      changes.push(`Depreciação de frota por km alterada de ${prev.fleetDepreciationPerKm} Kz para ${partial.fleetDepreciationPerKm} Kz/km`);
+    }
+
     if (partial.targetMarginPercent !== undefined && partial.targetMarginPercent !== prev.targetMarginPercent) {
       changes.push(`Margem de lucro alvo ajustada de ${prev.targetMarginPercent}% para ${partial.targetMarginPercent}%`);
     }
 
-    this.pricingConfig = {
+    const nextConfig: PricingConfig = {
       ...prev,
       ...partial,
+      cargoMultipliers: partial.cargoMultipliers ? { ...prev.cargoMultipliers, ...partial.cargoMultipliers } : { ...prev.cargoMultipliers },
       lastUpdated: new Date().toISOString(),
       updatedBy,
     };
+
+    const auditChanges = computeFieldDiffs(
+      {
+        ...prev,
+        multGeral: prev.cargoMultipliers.geral,
+        multRefrigerada: prev.cargoMultipliers.refrigerada,
+        multPerigosa: prev.cargoMultipliers.perigosa,
+        multExpresso: prev.cargoMultipliers.expresso,
+      },
+      {
+        ...nextConfig,
+        multGeral: nextConfig.cargoMultipliers.geral,
+        multRefrigerada: nextConfig.cargoMultipliers.refrigerada,
+        multPerigosa: nextConfig.cargoMultipliers.perigosa,
+        multExpresso: nextConfig.cargoMultipliers.expresso,
+      },
+      {
+        baseRatePerKm: 'Tarifa Base (Kz/km)',
+        weightSurchargePerTonAbove10: 'Sobretaxa Peso >10t (Kz/t)',
+        fuelSurchargeRate: 'Sobretaxa Combustível (Kz/km)',
+        fuelPricePerLiter: 'Preço Ref. Gasóleo (Kz/L)',
+        tollRatePerKm: 'Portagens/Taxas (Kz/km)',
+        driverCostPerKm: 'Custo Motorista (Kz/km)',
+        fleetDepreciationPerKm: 'Depreciação Frota (Kz/km)',
+        targetMarginPercent: 'Margem Alvo (%)',
+        multGeral: 'Multiplicador Carga Geral',
+        multRefrigerada: 'Multiplicador Refrigerada',
+        multPerigosa: 'Multiplicador Perigosa (ADR)',
+        multExpresso: 'Multiplicador Expresso',
+      }
+    );
+
+    this.pricingConfig = nextConfig;
 
     try {
       localStorage.setItem(STORAGE_PRICING_KEY, JSON.stringify(this.pricingConfig));
@@ -197,13 +242,28 @@ export class BillingService {
       console.warn('Aviso ao guardar matriz de preços no localStorage:', err);
     }
 
+    if (auditChanges.length > 0) {
+      auditLogService.recordChange({
+        module: 'TARIFAS',
+        action: 'EDIT',
+        entityType: 'PricingConfig',
+        entityId: 'pricing_matrix',
+        entityLabel: 'Matriz Global de Tarifas & Custos',
+        changes: auditChanges,
+        reason: reason || `Atualização tarifária (${updatedBy})`,
+        actor,
+      });
+    }
+
     this.notify();
     return { updated: this.getPricingConfig(), changes };
   }
 
   public updateModalitiesConfig(
     partial: Partial<OperationalModalitiesConfig>,
-    updatedBy: string = 'Diretor Geral / Copiloto IA'
+    updatedBy: string = 'Diretor Geral / Copiloto IA',
+    reason?: string,
+    actor?: Partial<NexxusUser> | null
   ): { updated: OperationalModalitiesConfig; changes: string[] } {
     const changes: string[] = [];
     const prev = this.modalitiesConfig;
@@ -228,12 +288,24 @@ export class BillingService {
       changes.push(`Sensibilidade de alarme anti-furto de gasóleo alterada para queda > ${partial.fuelTheftAlertThresholdLiters}L`);
     }
 
-    this.modalitiesConfig = {
+    const nextMod: OperationalModalitiesConfig = {
       ...prev,
       ...partial,
       lastUpdated: new Date().toISOString(),
       updatedBy,
     };
+
+    const auditChanges = computeFieldDiffs(prev, nextMod, {
+      maxDailyDrivingHours: 'Limite Condução Diária (h)',
+      mandatoryRestHours: 'Repouso Obrigatório (h)',
+      fleetSpeedLimitKmh: 'Limite Velocidade Frota (km/h)',
+      autoDispatchEnabled: 'Auto-Despacho Ordens Pagas',
+      fuelTheftAlertThresholdLiters: 'Alarme Queda Gasóleo (L)',
+      vorInspectionStrict: 'Bloqueio Rigoroso VOR',
+      preventiveKmThreshold: 'Margem Revisão Preventiva (km)',
+    });
+
+    this.modalitiesConfig = nextMod;
 
     try {
       localStorage.setItem(STORAGE_MODALITIES_KEY, JSON.stringify(this.modalitiesConfig));
@@ -243,6 +315,19 @@ export class BillingService {
       });
     } catch (err) {
       console.warn('Aviso ao guardar modalidades operacionais no localStorage:', err);
+    }
+
+    if (auditChanges.length > 0) {
+      auditLogService.recordChange({
+        module: 'GOVERNANCA',
+        action: 'EDIT',
+        entityType: 'OperationalModalities',
+        entityId: 'operational_modalities',
+        entityLabel: 'Parâmetros Operacionais & Segurança',
+        changes: auditChanges,
+        reason: reason || `Atualização de governação (${updatedBy})`,
+        actor,
+      });
     }
 
     this.notify();

@@ -6,6 +6,7 @@
  */
 
 import {
+  NexxusUser,
   WarehouseCategory,
   WarehouseFinancialSummary,
   WarehouseInventorySession,
@@ -15,7 +16,10 @@ import {
   MaintenanceOrder,
 } from '../types';
 import { db } from './storage';
+import { dbFirestore } from './firebase';
+import { doc, setDoc } from 'firebase/firestore';
 import { supplierPayablesService } from './supplierPayablesService';
+import { auditLogService, computeFieldDiffs } from './auditLogService';
 
 const STORAGE_KEY_ITEMS = 'NEXXUS_WMS_ITEMS_V1';
 const STORAGE_KEY_MOVEMENTS = 'NEXXUS_WMS_MOVEMENTS_V1';
@@ -694,12 +698,21 @@ class WarehouseService {
     return newItem;
   }
 
-  public updateItem(id: string, updates: Partial<WarehouseItem>): WarehouseItem | null {
+  public updateItem(
+    id: string,
+    updates: Partial<WarehouseItem>,
+    reason?: string,
+    actor?: Partial<NexxusUser> | null
+  ): WarehouseItem | null {
     const idx = this.items.findIndex((item) => item.id === id);
     if (idx === -1) return null;
 
     const existing = this.items[idx];
-    const updated = { ...existing, ...updates };
+    const updated: WarehouseItem = {
+      ...existing,
+      ...updates,
+      location: updates.location ? { ...existing.location, ...updates.location } : existing.location,
+    };
 
     // Recalcular campos derivados
     updated.availableStock = Math.max(0, updated.currentStock - updated.reservedStock);
@@ -718,15 +731,82 @@ class WarehouseService {
     this.items[idx] = updated;
     this.saveItems();
     this.notify();
+
+    // Sincronização best-effort no Firestore
+    setDoc(doc(dbFirestore, 'warehouseItems', updated.id), JSON.parse(JSON.stringify(updated)), { merge: true }).catch((err) => {
+      console.debug('Warehouse item Firestore sync notice:', err);
+    });
+
+    const diffs = computeFieldDiffs(
+      {
+        ...existing,
+        locationText: `${existing.location.warehouse} · ${existing.location.aisle}-${existing.location.shelf}-${existing.location.bin}`,
+      },
+      {
+        ...updated,
+        locationText: `${updated.location.warehouse} · ${updated.location.aisle}-${updated.location.shelf}-${updated.location.bin}`,
+      },
+      {
+        sku: 'Código SKU',
+        name: 'Designação do Artigo',
+        category: 'Categoria',
+        oemReference: 'Referência OEM',
+        unit: 'Unidade',
+        locationText: 'Localização Física',
+        currentStock: 'Stock Atual',
+        reservedStock: 'Stock Reservado',
+        minStock: 'Stock Mínimo',
+        maxStock: 'Stock Máximo',
+        safetyStock: 'Stock Segurança',
+        averageUnitCostAoa: 'Preço Médio Ponderado PMP (Kz)',
+        lastPurchasePriceAoa: 'Último Preço Compra (Kz)',
+        preferredSupplierName: 'Fornecedor Preferencial',
+      }
+    );
+
+    if (diffs.length > 0) {
+      auditLogService.recordChange({
+        module: 'ARMAZEM_WMS',
+        action: 'EDIT',
+        entityType: 'WarehouseItem',
+        entityId: updated.id,
+        entityLabel: `Artigo ${updated.sku} — ${updated.name}`,
+        changes: diffs,
+        reason: reason || 'Edição de artigo / preço / parâmetros de stock no Armazém WMS',
+        actor,
+      });
+    }
+
     return updated;
   }
 
-  public deleteItem(id: string): boolean {
+  public deleteItem(id: string, reason?: string, actor?: Partial<NexxusUser> | null): boolean {
     const idx = this.items.findIndex((item) => item.id === id);
     if (idx === -1) return false;
+    const removed = this.items[idx];
     this.items.splice(idx, 1);
     this.saveItems();
     this.notify();
+
+    auditLogService.recordChange({
+      module: 'ARMAZEM_WMS',
+      action: 'DELETE',
+      entityType: 'WarehouseItem',
+      entityId: removed.id,
+      entityLabel: `Artigo ${removed.sku} — ${removed.name}`,
+      changes: [
+        {
+          field: 'currentStock',
+          fieldLabel: 'Stock Eliminado',
+          oldValue: `${removed.currentStock} ${removed.unit} (${removed.totalValueAoa.toLocaleString('pt-AO')} Kz)`,
+          newValue: 'ELIMINADO',
+        },
+      ],
+      reason: reason || 'Remoção de artigo do catálogo do Armazém WMS',
+      severity: 'CRITICAL',
+      actor,
+    });
+
     return true;
   }
 
@@ -1047,6 +1127,30 @@ class WarehouseService {
     this.saveItems();
     this.saveMovements();
     this.notify();
+
+    auditLogService.recordChange({
+      module: 'ARMAZEM_WMS',
+      action: 'EDIT',
+      entityType: 'WarehouseInventoryAdjustment',
+      entityId: item.id,
+      entityLabel: `Inventário ${item.sku} — ${item.name}`,
+      changes: [
+        {
+          field: 'currentStock',
+          fieldLabel: 'Ajuste de Inventário Físico',
+          oldValue: `${previousStock} ${item.unit}`,
+          newValue: `${item.currentStock} ${item.unit} (Desvio ${variance >= 0 ? '+' : ''}${variance})`,
+        },
+        {
+          field: 'totalValueAoa',
+          fieldLabel: 'Impacto Financeiro (Kz)',
+          oldValue: `${(previousStock * item.averageUnitCostAoa).toLocaleString('pt-AO')} Kz`,
+          newValue: `${item.totalValueAoa.toLocaleString('pt-AO')} Kz`,
+        },
+      ],
+      reason: payload.reason || 'Ajuste de inventário físico / auditoria de stock',
+      severity: 'CRITICAL',
+    });
 
     return { item, movement };
   }
