@@ -20,6 +20,7 @@ import {
 import { CORRIDOR_LISBOA_PORTO, CORRIDOR_PORTO_MADRID, gpsService } from '../services/gpsService';
 import { GpsTelemetryPoint, TelemetryAlert, Vehicle } from '../types';
 import { fleetService } from '../services/fleetService';
+import { GoogleMapsFleetMap } from './GoogleMapsFleetMap';
 
 interface FleetGpsDashboardProps {
   onNavigateModule?: (moduleId: string) => void;
@@ -37,6 +38,7 @@ export const FleetGpsDashboard: React.FC<FleetGpsDashboardProps> = ({
   const [liveStreamLogs, setLiveStreamLogs] = useState<string[]>([]);
   const [isSimRunning, setIsSimRunning] = useState<boolean>(true);
   const [simSpeed, setSimSpeed] = useState<number>(1.0);
+  const [mapMode, setMapMode] = useState<'google' | 'svg'>('google');
 
   useEffect(() => {
     // Initial fetch
@@ -198,19 +200,53 @@ export const FleetGpsDashboard: React.FC<FleetGpsDashboardProps> = ({
 
       {/* Main Grid: Interactive Iberian Map + Selected Vehicle Live Telematics */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Vector Telemetry Map (7 cols) */}
+        {/* Telemetry Map (7 cols) */}
         <div className="rounded-xl border border-[#222731] bg-[#12151B] p-5 shadow-sm lg:col-span-7 flex flex-col">
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <div className="flex items-center gap-2 font-mono">
               <MapPin className="h-4 w-4 text-amber-400" />
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">Mapa Vetorial de Telemetria (Corredores em Rota)</h3>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                {mapMode === 'google' ? 'Google Maps · Live Fleet Telemetry' : 'Mapa Vetorial de Telemetria'}
+              </h3>
             </div>
-            <span className="text-xs font-mono text-slate-400">Luanda · Lobito · Benguela · Corredores</span>
+            <div className="flex items-center gap-1.5 rounded-lg border border-[#222731] bg-[#151820] p-1 text-xs font-mono">
+              <button
+                type="button"
+                onClick={() => setMapMode('google')}
+                className={`rounded px-2.5 py-1 transition cursor-pointer ${
+                  mapMode === 'google'
+                    ? 'bg-amber-500 text-slate-950 font-bold shadow'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Google Maps Live
+              </button>
+              <button
+                type="button"
+                onClick={() => setMapMode('svg')}
+                className={`rounded px-2.5 py-1 transition cursor-pointer ${
+                  mapMode === 'svg'
+                    ? 'bg-amber-500 text-slate-950 font-bold shadow'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Corredores SVG
+              </button>
+            </div>
           </div>
 
-          {/* SVG Map Container */}
-          <div className="relative w-full flex-1 min-h-[360px] rounded-lg border border-[#1E232B] bg-[#0A0D11] overflow-hidden">
-            <svg
+          {mapMode === 'google' ? (
+            <div className="w-full flex-1 min-h-[440px]">
+              <GoogleMapsFleetMap
+                vehicles={vehicles}
+                telemetryMap={telemetryMap}
+                selectedVehicleId={selectedVehicleId}
+                onSelectVehicle={setSelectedVehicleId}
+              />
+            </div>
+          ) : (
+            <div className="relative w-full flex-1 min-h-[360px] rounded-lg border border-[#1E232B] bg-[#0A0D11] overflow-hidden">
+              <svg
               viewBox={`0 0 ${mapWidth} ${mapHeight}`}
               className="w-full h-full"
               style={{ background: 'radial-gradient(circle at 40% 40%, #0E1722 0%, #080D14 100%)' }}
@@ -377,6 +413,7 @@ export const FleetGpsDashboard: React.FC<FleetGpsDashboardProps> = ({
               </div>
             </div>
           </div>
+          )}
 
           {/* Quick Vehicle Selector Cards */}
           <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
