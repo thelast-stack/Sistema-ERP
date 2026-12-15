@@ -17,7 +17,7 @@ import {
 } from '../types';
 import { db } from './storage';
 import { dbFirestore } from './firebase';
-import { doc, setDoc } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDocs, setDoc } from 'firebase/firestore';
 import { supplierPayablesService } from './supplierPayablesService';
 import { auditLogService, computeFieldDiffs } from './auditLogService';
 
@@ -549,6 +549,64 @@ class WarehouseService {
 
   constructor() {
     this.loadFromStorage();
+    this.initFirestoreSync().catch((err) => {
+      console.debug('WarehouseService Firestore sync notice:', err);
+    });
+  }
+
+  private async initFirestoreSync() {
+    try {
+      const [itemsSnap, movsSnap] = await Promise.all([
+        getDocs(collection(dbFirestore, 'warehouseItems')),
+        getDocs(collection(dbFirestore, 'warehouseMovements')),
+      ]);
+
+      let changed = false;
+
+      if (!itemsSnap.empty) {
+        const remoteItems = itemsSnap.docs.map((d) => d.data() as WarehouseItem);
+        const map = new Map<string, WarehouseItem>();
+        this.items.forEach((it) => map.set(it.id, it));
+        remoteItems.forEach((it) => {
+          if (it && it.id) map.set(it.id, it);
+        });
+        this.items = Array.from(map.values());
+        this.saveItems();
+        changed = true;
+      }
+
+      if (!movsSnap.empty) {
+        const remoteMovs = movsSnap.docs.map((d) => d.data() as WarehouseMovement);
+        const map = new Map<string, WarehouseMovement>();
+        this.movements.forEach((m) => map.set(m.id, m));
+        remoteMovs.forEach((m) => {
+          if (m && m.id) map.set(m.id, m);
+        });
+        this.movements = Array.from(map.values()).sort((a, b) =>
+          (b.timestamp || '').localeCompare(a.timestamp || '')
+        );
+        this.saveMovements();
+        changed = true;
+      }
+
+      if (changed) {
+        this.notify();
+      }
+    } catch (err) {
+      console.debug('WarehouseService cloud read fallback:', err);
+    }
+  }
+
+  private syncItemToCloud(item: WarehouseItem) {
+    setDoc(doc(dbFirestore, 'warehouseItems', item.id), JSON.parse(JSON.stringify(item)), { merge: true }).catch(
+      (err) => console.debug('Warehouse item Firestore sync notice:', err)
+    );
+  }
+
+  private syncMovementToCloud(movement: WarehouseMovement) {
+    setDoc(doc(dbFirestore, 'warehouseMovements', movement.id), JSON.parse(JSON.stringify(movement)), {
+      merge: true,
+    }).catch((err) => console.debug('Warehouse movement Firestore sync notice:', err));
   }
 
   private loadFromStorage() {
@@ -694,6 +752,7 @@ class WarehouseService {
 
     this.items.unshift(newItem);
     this.saveItems();
+    this.syncItemToCloud(newItem);
     this.notify();
     return newItem;
   }
@@ -786,6 +845,9 @@ class WarehouseService {
     const removed = this.items[idx];
     this.items.splice(idx, 1);
     this.saveItems();
+    deleteDoc(doc(dbFirestore, 'warehouseItems', removed.id)).catch((err) => {
+      console.debug('Warehouse item delete cloud notice:', err);
+    });
     this.notify();
 
     auditLogService.recordChange({
@@ -889,6 +951,8 @@ class WarehouseService {
     this.movements.unshift(movement);
     this.saveItems();
     this.saveMovements();
+    this.syncItemToCloud(item);
+    this.syncMovementToCloud(movement);
     this.notify();
 
     // Regista automaticamente em Contas a Pagar a Fornecedores (Bloco 1)
@@ -1008,6 +1072,8 @@ class WarehouseService {
     this.movements.unshift(movement);
     this.saveItems();
     this.saveMovements();
+    this.syncItemToCloud(item);
+    this.syncMovementToCloud(movement);
     this.notify();
 
     return { item, movement };
@@ -1126,6 +1192,8 @@ class WarehouseService {
     this.movements.unshift(movement);
     this.saveItems();
     this.saveMovements();
+    this.syncItemToCloud(item);
+    this.syncMovementToCloud(movement);
     this.notify();
 
     auditLogService.recordChange({

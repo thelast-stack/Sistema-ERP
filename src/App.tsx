@@ -20,7 +20,10 @@ import {
   User,
   X,
   Bot,
+  Building2,
   Search,
+  Wifi,
+  WifiOff,
 } from 'lucide-react';
 import { EngineeringRoadmap } from './components/EngineeringRoadmap';
 import { FleetGpsDashboard } from './components/FleetGpsDashboard';
@@ -32,8 +35,10 @@ import { SystemDiagram } from './components/SystemDiagram';
 import { PwaInstallButton } from './components/PwaInstallButton';
 import { InternalMessenger } from './components/InternalMessenger';
 import { GlobalSearchModal } from './components/modals/GlobalSearchModal';
+import { CompanySetupModal } from './components/modals/CompanySetupModal';
 import { GlobalProcurementBell } from './components/wms/GlobalProcurementBell';
 import { messageService } from './services/messageService';
+import { companyConfigService, CompanyProfileConfig } from './services/companyConfigService';
 import { db } from './services/storage';
 import { ModuleId, NexxusUser, TransportOrder, Vehicle, Driver, Invoice } from './types';
 import { AUTH_STORAGE_KEY, DEFAULT_USERS, isViewAllowedForUser, isModuleAllowedForUser, isDirector } from './data/usersData';
@@ -97,6 +102,12 @@ export default function App() {
 
   // Global Quick Search State & Data Cache (Sugestão 4)
   const [isGlobalSearchOpen, setIsGlobalSearchOpen] = useState(false);
+  const [companySetupOpen, setCompanySetupOpen] = useState(false);
+  const [companyConfig, setCompanyConfig] = useState<CompanyProfileConfig>(() => companyConfigService.getConfig());
+  const [isOffline, setIsOffline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
+  const [justReconnected, setJustReconnected] = useState<boolean>(false);
   const [searchOrders, setSearchOrders] = useState<TransportOrder[]>([]);
   const [searchVehicles, setSearchVehicles] = useState<Vehicle[]>([]);
   const [searchDrivers, setSearchDrivers] = useState<Driver[]>([]);
@@ -149,6 +160,34 @@ export default function App() {
     });
     return unsub;
   }, [currentUser?.id]);
+
+  useEffect(() => {
+    return companyConfigService.subscribe(() => {
+      setCompanyConfig(companyConfigService.getConfig());
+    });
+  }, []);
+
+  // Monitorização discreta de rede 3G/4G para operações em estrada (só exibe quando offline ou ao reconectar)
+  useEffect(() => {
+    let reconnectTimer: number | undefined;
+    const handleOffline = () => {
+      setIsOffline(true);
+      setJustReconnected(false);
+    };
+    const handleOnline = () => {
+      setIsOffline(false);
+      setJustReconnected(true);
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = window.setTimeout(() => setJustReconnected(false), 5000);
+    };
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+      window.clearTimeout(reconnectTimer);
+    };
+  }, []);
 
   // Listener global para permitir que qualquer módulo ou tela abra conversa direta
   useEffect(() => {
@@ -217,13 +256,6 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleResetSeeds = () => {
-    if (confirm('Deseja repor os dados de demonstração iniciais do NEXXUS?')) {
-      db.resetToFactorySeeds();
-      window.location.reload();
-    }
-  };
-
   // If user has not identified/logged in yet, display the Login Screen with Logo & User Request
   if (!currentUser) {
     return <LoginScreen onLogin={handleLogin} />;
@@ -265,10 +297,11 @@ export default function App() {
       case 'manutencao':
         return { area: 'Frota, Oficina & CMMS', sub: 'CMMS — Manutenção de Pesados', color: '#10B981' };
       case 'armazem': {
-        let subTitle = 'Fundação WMS Multicategoria';
-        if (targetSubTab === 'operacoes_etapa3') subTitle = 'Recepção Cega, Putaway & FEFO';
-        else if (targetSubTab === 'outbound_etapa4') subTitle = 'Picking, Ondas VOR & Entregas';
-        else if (targetSubTab === 'analytics_etapa5') subTitle = 'KPIs, Terminal Móvel & Auditoria';
+        let subTitle = 'Catálogo & Stock OEM';
+        if (targetSubTab === 'operacoes_etapa3') subTitle = 'Recepção Cega, Putaway & FEFO (WMS)';
+        else if (targetSubTab === 'outbound_etapa4') subTitle = 'Picking, Ondas VOR & Entregas (WMS)';
+        else if (targetSubTab === 'analytics_etapa5') subTitle = 'KPIs, Terminal Móvel & Auditoria (WMS)';
+        else if (targetSubTab === 'fundacao') subTitle = 'Fundação WMS Multicategoria';
         else if (targetSubTab === 'catalogo') subTitle = 'Catálogo & Stock OEM';
         else if (targetSubTab === 'entradas') subTitle = 'Entradas & Compras';
         else if (targetSubTab === 'saidas') subTitle = 'Saídas & Requisições CMMS';
@@ -290,6 +323,7 @@ export default function App() {
         else if (targetSubTab === 'ASSIDUIDADE') subTitle = 'Assiduidade & Turnos';
         else if (targetSubTab === 'FOLHA_SALARIAL') subTitle = 'Folha Salarial & IRT (Lei 12/23)';
         else if (targetSubTab === 'SIMULADOR_LGT') subTitle = 'Simulador LGT Angola';
+        else if (targetSubTab === 'DIRECAO_RH') subTitle = 'Gabinete do Diretor de RH';
         return { area: 'Recursos Humanos & Pessoal', sub: subTitle, color: '#9381FF' };
       }
       case 'custo-km':
@@ -404,8 +438,8 @@ export default function App() {
             </button>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className="text-xs font-mono font-bold uppercase tracking-wider text-amber-400 shrink-0">
-                  NEXXUS
+                <span className="text-xs font-mono font-bold uppercase tracking-wider text-amber-400 shrink-0 max-w-[140px] truncate">
+                  {companyConfig.tradeName || 'NEXXUS'}
                 </span>
                 <span className="text-xs text-slate-600 shrink-0">/</span>
                 <div className="flex items-center gap-1.5 min-w-0 text-xs truncate">
@@ -503,14 +537,23 @@ export default function App() {
 
             <PwaInstallButton />
 
-            <button
-              onClick={handleResetSeeds}
-              title="Repor dados de teste de fábrica"
-              className="flex items-center gap-1.5 rounded-lg border border-[#222731] bg-[#14171E] px-2.5 py-1.5 text-xs text-slate-400 hover:text-white hover:border-slate-500 transition cursor-pointer font-mono"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span className="hidden lg:inline">Seeds</span>
-            </button>
+            {isDirector(currentUser) && (
+              <button
+                id="btn-company-setup-day1"
+                type="button"
+                onClick={() => setCompanySetupOpen(true)}
+                title={`Configuração da Empresa & Dia 1 (${companyConfig.mode === 'PRODUCTION' ? 'Modo Produção' : 'Modo Demonstração'})`}
+                className="flex items-center gap-1.5 rounded-lg border border-[#222731] bg-[#14171E] hover:bg-[#1B202A] px-2.5 py-1.5 text-xs text-slate-300 hover:text-white hover:border-amber-500/50 transition cursor-pointer font-mono"
+              >
+                <Building2 className="h-3.5 w-3.5 text-amber-400" />
+                <span className="hidden lg:inline">Empresa</span>
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    companyConfig.mode === 'PRODUCTION' ? 'bg-emerald-400' : 'bg-amber-400'
+                  }`}
+                />
+              </button>
+            )}
 
             {/* Authenticated User Status Badge */}
             {currentUser && (
@@ -541,6 +584,22 @@ export default function App() {
             )}
           </div>
         </header>
+
+        {/* Aviso Discreto de Rede / Modo Offline (3G/Estrada) — invisível quando online */}
+        {isOffline && (
+          <div className="bg-amber-500/15 border-b border-amber-500/40 px-4 sm:px-8 py-2.5 flex items-center justify-center gap-2.5 text-amber-200 text-xs font-medium">
+            <WifiOff className="h-4 w-4 text-amber-400 shrink-0" />
+            <span>
+              <strong>Sem ligação à internet (3G/4G)</strong> — as suas alterações estão a ser guardadas localmente neste dispositivo e prontas para sincronizar quando a rede voltar.
+            </span>
+          </div>
+        )}
+        {!isOffline && justReconnected && (
+          <div className="bg-emerald-500/15 border-b border-emerald-500/40 px-4 sm:px-8 py-2 flex items-center justify-center gap-2 text-emerald-200 text-xs font-medium">
+            <Wifi className="h-4 w-4 text-emerald-400 shrink-0" />
+            <span>Ligação à rede restabelecida — sincronização cloud ativa.</span>
+          </div>
+        )}
 
         {/* View Router */}
         <main className="flex-1 p-4 sm:p-8 max-w-7xl w-full mx-auto space-y-8">
@@ -688,6 +747,16 @@ export default function App() {
         vehicles={searchVehicles}
         drivers={searchDrivers}
         invoices={searchInvoices}
+      />
+
+      {/* Modal de Configuração da Empresa & Arranque Dia 1 */}
+      <CompanySetupModal
+        isOpen={companySetupOpen}
+        onClose={() => setCompanySetupOpen(false)}
+        currentUser={currentUser}
+        onDataModeChanged={() => {
+          loadSearchData();
+        }}
       />
     </div>
   );

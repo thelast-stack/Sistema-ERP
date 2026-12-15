@@ -18,6 +18,7 @@ import { fleetService } from '../../services/fleetService';
 import { incidentService } from '../../services/incidentService';
 import { driverService } from '../../services/driverService';
 import { DatabasePersistenceModal } from '../modals/DatabasePersistenceModal';
+import { CompanySetupModal } from '../modals/CompanySetupModal';
 
 interface CoreGovernancaStationProps {
   vehicles: Vehicle[];
@@ -45,6 +46,7 @@ export const CoreGovernancaStation: React.FC<CoreGovernancaStationProps> = ({
 
   const [acting, setActing] = useState(false);
   const [dbModalOpen, setDbModalOpen] = useState(false);
+  const [companyModalOpen, setCompanyModalOpen] = useState(false);
 
   const handleApproveBudget = async (osId: string) => {
     setActing(true);
@@ -104,7 +106,15 @@ export const CoreGovernancaStation: React.FC<CoreGovernancaStationProps> = ({
               Aprovações compulsórias do Diretor: despesas &gt; 200.000 Kz, contingências críticas e desbloqueios de exceção.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => setCompanyModalOpen(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 text-xs font-bold transition cursor-pointer shadow-sm"
+              title="Configurar Razão Social, NIF, IBAN, Logotipo e Base Limpa Dia 1"
+            >
+              <Building className="h-3.5 w-3.5 text-amber-400" />
+              <span>Empresa &amp; Dia 1</span>
+            </button>
             <button
               onClick={() => setDbModalOpen(true)}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 text-xs font-bold transition cursor-pointer shadow-sm"
@@ -280,6 +290,17 @@ export const CoreGovernancaStation: React.FC<CoreGovernancaStationProps> = ({
         isOpen={dbModalOpen}
         onClose={() => setDbModalOpen(false)}
         showToast={showToast}
+      />
+
+      {/* Modal de Configuração da Empresa & Arranque Dia 1 */}
+      <CompanySetupModal
+        isOpen={companyModalOpen}
+        onClose={() => setCompanyModalOpen(false)}
+        currentUser={null}
+        onDataModeChanged={() => {
+          onRefresh();
+          showToast('✓ Base de dados atualizada conforme o modo selecionado.');
+        }}
       />
     </div>
   );

@@ -11,6 +11,7 @@ import {
   PreTripChecklist,
   SavedManagementReport,
 } from '../types';
+import { companyConfigService } from './companyConfigService';
 
 export type PdfDocumentType =
   | 'MANIFESTO_CARGA'
@@ -180,19 +181,21 @@ class PdfExportService {
     doc.setFillColor(91, 143, 191); // #5B8FBF Brand Cyan
     doc.rect(margin, 6, 4, 16, 'F');
 
+    const company = companyConfigService.getConfig();
+
     // Company Header
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(13);
     doc.setTextColor(255, 255, 255);
-    doc.text('NEXXUS ANGOLA TRANSPORTES & LOGÍSTICA S.A.', margin + 8, 13);
+    doc.text((company.companyName || 'NEXXUS ANGOLA TRANSPORTES & LOGÍSTICA S.A.').toUpperCase(), margin + 8, 13);
 
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
+    doc.setFontSize(7.5);
     doc.setTextColor(180, 200, 220);
     doc.text(
-      'SISTEMA OPERACIONAL INTEGRADO DE GESTÃO DE FROTAS & CONFORMIDADE AGT / MINTRANS',
+      `NIF: ${company.nif}  |  ${company.address}, ${company.city}  |  IBAN: ${company.iban}`,
       margin + 8,
-      19
+      19.5
     );
 
     // Document Type Tag on Header Right

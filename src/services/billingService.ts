@@ -7,7 +7,7 @@
 import { AgtCustomer, Invoice, NexxusUser, TransportOrder } from '../types';
 import { db } from './storage';
 import { dbFirestore } from './firebase';
-import { doc, setDoc } from 'firebase/firestore';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { agtBillingService, SEED_CUSTOMERS_ANGOLA } from './agtBillingService';
 import { auditLogService, computeFieldDiffs } from './auditLogService';
 
@@ -98,6 +98,51 @@ export class BillingService {
 
   constructor() {
     this.loadConfigs();
+    this.syncConfigsFromCloud().catch((err) => {
+      console.debug('BillingService cloud sync notice:', err);
+    });
+  }
+
+  private async syncConfigsFromCloud() {
+    try {
+      const [pricingSnap, modSnap] = await Promise.all([
+        getDoc(doc(dbFirestore, 'system_config', 'pricing_matrix')),
+        getDoc(doc(dbFirestore, 'system_config', 'operational_modalities')),
+      ]);
+
+      let changed = false;
+      if (pricingSnap.exists()) {
+        const remote = pricingSnap.data() as Partial<PricingConfig>;
+        this.pricingConfig = {
+          ...DEFAULT_PRICING_CONFIG,
+          ...this.pricingConfig,
+          ...remote,
+          cargoMultipliers: {
+            ...DEFAULT_PRICING_CONFIG.cargoMultipliers,
+            ...(remote.cargoMultipliers || {}),
+          },
+        };
+        localStorage.setItem(STORAGE_PRICING_KEY, JSON.stringify(this.pricingConfig));
+        changed = true;
+      }
+
+      if (modSnap.exists()) {
+        const remoteMod = modSnap.data() as Partial<OperationalModalitiesConfig>;
+        this.modalitiesConfig = {
+          ...DEFAULT_MODALITIES_CONFIG,
+          ...this.modalitiesConfig,
+          ...remoteMod,
+        };
+        localStorage.setItem(STORAGE_MODALITIES_KEY, JSON.stringify(this.modalitiesConfig));
+        changed = true;
+      }
+
+      if (changed) {
+        this.notify();
+      }
+    } catch (err) {
+      console.debug('BillingService Firestore read fallback:', err);
+    }
   }
 
   private loadConfigs() {

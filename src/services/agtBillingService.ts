@@ -17,6 +17,7 @@ import {
 } from 'firebase/firestore';
 import { correlatedDataService } from './correlatedDataService';
 import { subcontractorService } from './subcontractorService';
+import { companyConfigService } from './companyConfigService';
 import { db } from './storage';
 import {
   AgtCompanyProfile,
@@ -593,7 +594,7 @@ class AgtBillingService {
       invoiceDate,
       currency: params.currency,
       exchangeRateBna: params.currency === 'AOA' ? undefined : exchangeRate,
-      company: ANGOLA_COMPANY_DEFAULT,
+      company: companyConfigService.getAgtCompanyProfile(),
       customer: params.customer,
       lines: params.lines,
       taxSummary: totals.taxSummary,
@@ -958,18 +959,19 @@ class AgtBillingService {
    * Exporta arquivo SAF-T AO (Versão 1.01_01) em formato XML
    */
   public generateSaftAoXml(): string {
+    const activeCompany = companyConfigService.getAgtCompanyProfile();
     const header = `<?xml version="1.0" encoding="UTF-8"?>
 <AuditFile xmlns="urn:OECD:StandardAuditFile-Tax:AO_1.01_01" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <Header>
     <AuditFileVersion>1.01_01</AuditFileVersion>
-    <CompanyID>${ANGOLA_COMPANY_DEFAULT.taxRegistrationNumber}</CompanyID>
-    <TaxRegistrationNumber>${ANGOLA_COMPANY_DEFAULT.taxRegistrationNumber}</TaxRegistrationNumber>
+    <CompanyID>${activeCompany.taxRegistrationNumber}</CompanyID>
+    <TaxRegistrationNumber>${activeCompany.taxRegistrationNumber}</TaxRegistrationNumber>
     <TaxAccountingBasis>F</TaxAccountingBasis>
-    <CompanyName>${ANGOLA_COMPANY_DEFAULT.companyName}</CompanyName>
-    <BusinessName>${ANGOLA_COMPANY_DEFAULT.tradeName}</BusinessName>
+    <CompanyName>${activeCompany.companyName}</CompanyName>
+    <BusinessName>${activeCompany.tradeName}</BusinessName>
     <CompanyAddress>
-      <AddressDetail>${ANGOLA_COMPANY_DEFAULT.address.street}</AddressDetail>
-      <City>${ANGOLA_COMPANY_DEFAULT.address.city}</City>
+      <AddressDetail>${activeCompany.address.street}</AddressDetail>
+      <City>${activeCompany.address.city}</City>
       <PostalCode>0000</PostalCode>
       <Country>AO</Country>
     </CompanyAddress>
@@ -980,7 +982,7 @@ class AgtBillingService {
     <DateCreated>${new Date().toISOString().slice(0, 10)}</DateCreated>
     <TaxEntity>Global</TaxEntity>
     <ProductCompanyID>NEXXUS SYSTEMS S.A.</ProductCompanyID>
-    <SoftwareCertificateNumber>${ANGOLA_COMPANY_DEFAULT.agtSoftwareCertNumber}</SoftwareCertificateNumber>
+    <SoftwareCertificateNumber>${activeCompany.agtSoftwareCertNumber}</SoftwareCertificateNumber>
   </Header>
   <SourceDocuments>
     <SalesInvoices>

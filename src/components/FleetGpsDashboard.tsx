@@ -17,7 +17,7 @@ import {
   Truck,
   Zap,
 } from 'lucide-react';
-import { CORRIDOR_LISBOA_PORTO, CORRIDOR_PORTO_MADRID, gpsService } from '../services/gpsService';
+import { CORRIDOR_LUANDA_LOBITO, CORRIDOR_LUANDA_SAURIMO, gpsService } from '../services/gpsService';
 import { GpsTelemetryPoint, TelemetryAlert, Vehicle } from '../types';
 import { fleetService } from '../services/fleetService';
 import { GoogleMapsFleetMap } from './GoogleMapsFleetMap';
@@ -57,7 +57,7 @@ export const FleetGpsDashboard: React.FC<FleetGpsDashboardProps> = ({
       }));
 
       // Add to live log
-      const time = new Date().toLocaleTimeString('pt-PT');
+      const time = new Date().toLocaleTimeString('pt-AO');
       const logEntry = `[${time}] ID:${point.vehicleId} | Lat:${point.latitude.toFixed(4)} Lon:${point.longitude.toFixed(4)} | ${point.speedKmh} km/h | Ignição:${point.ignition} | Tanque:${point.fuelLevelPercent.toFixed(1)}% (${point.instantConsumptionL100km} L/100km)`;
       setLiveStreamLogs((prev) => [logEntry, ...prev.slice(0, 35)]);
     });
@@ -91,14 +91,13 @@ export const FleetGpsDashboard: React.FC<FleetGpsDashboardProps> = ({
     gpsService.triggerSimulatedAnomaly(selectedVehicle.id, type);
   };
 
-  // Map coordinate bounds to project Iberian points onto an SVG canvas
-  // Portugal & Western Spain approx: Lat 38.0 to 42.5, Lng -9.5 to -3.0
+  // Projeção geográfica da Rede Rodoviária Nacional de Angola (Lat -15.6 a -7.8, Lng 12.2 a 21.4)
   const mapWidth = 600;
   const mapHeight = 440;
-  const minLat = 38.2;
-  const maxLat = 42.4;
-  const minLng = -9.6;
-  const maxLng = -3.2;
+  const minLat = -15.6;
+  const maxLat = -7.8;
+  const minLng = 12.2;
+  const maxLng = 21.4;
 
   const projectToMap = (lat: number, lng: number) => {
     const x = ((lng - minLng) / (maxLng - minLng)) * mapWidth;
@@ -282,9 +281,9 @@ export const FleetGpsDashboard: React.FC<FleetGpsDashboardProps> = ({
                 />
               ))}
 
-              {/* Corridor A: Lisboa -> Porto (A1) */}
+              {/* Corredor A: Luanda -> Lobito -> Huambo -> Lubango (EN100 / Sul) */}
               <polyline
-                points={CORRIDOR_LISBOA_PORTO.map((wp) => {
+                points={CORRIDOR_LUANDA_LOBITO.map((wp) => {
                   const pt = projectToMap(wp.lat, wp.lng);
                   return `${pt.x},${pt.y}`;
                 }).join(' ')}
@@ -293,12 +292,12 @@ export const FleetGpsDashboard: React.FC<FleetGpsDashboardProps> = ({
                 strokeWidth="3.5"
                 strokeLinecap="round"
                 strokeLinejoin="round"
-                strokeOpacity="0.45"
+                strokeOpacity="0.55"
               />
 
-              {/* Corridor B: Porto -> Madrid (A4/A62) */}
+              {/* Corredor B: Luanda -> Malanje -> Saurimo (EN230 / Leste) */}
               <polyline
-                points={CORRIDOR_PORTO_MADRID.map((wp) => {
+                points={CORRIDOR_LUANDA_SAURIMO.map((wp) => {
                   const pt = projectToMap(wp.lat, wp.lng);
                   return `${pt.x},${pt.y}`;
                 }).join(' ')}
@@ -307,24 +306,24 @@ export const FleetGpsDashboard: React.FC<FleetGpsDashboardProps> = ({
                 strokeWidth="3.5"
                 strokeLinecap="round"
                 strokeLinejoin="round"
-                strokeOpacity="0.45"
+                strokeOpacity="0.55"
               />
 
-              {/* Waypoint hubs */}
-              {[...CORRIDOR_LISBOA_PORTO, ...CORRIDOR_PORTO_MADRID].map((wp, idx) => {
+              {/* Marcos de Cidades / Hubs Logísticos de Angola */}
+              {[...CORRIDOR_LUANDA_LOBITO, ...CORRIDOR_LUANDA_SAURIMO].map((wp, idx) => {
                 const pt = projectToMap(wp.lat, wp.lng);
                 return (
                   <g key={`wp-${idx}`}>
-                    <circle cx={pt.x} cy={pt.y} r={2.5} fill="#4E606F" />
-                    {idx % 3 === 0 && (
+                    <circle cx={pt.x} cy={pt.y} r={3} fill="#64748B" />
+                    {(idx % 2 === 0 || idx === CORRIDOR_LUANDA_LOBITO.length - 1 || idx === CORRIDOR_LUANDA_LOBITO.length + CORRIDOR_LUANDA_SAURIMO.length - 1) && (
                       <text
                         x={pt.x + 6}
                         y={pt.y + 3}
-                        fill="#8496A8"
+                        fill="#94A3B8"
                         fontSize="9"
                         fontFamily="JetBrains Mono, monospace"
                       >
-                        {wp.name.split(' ')[0]}
+                        {wp.name.split('—')[0].split('(')[0].trim()}
                       </text>
                     )}
                   </g>
@@ -408,12 +407,12 @@ export const FleetGpsDashboard: React.FC<FleetGpsDashboardProps> = ({
 
             {/* Floating Live Legend */}
             <div className="absolute bottom-3 left-3 rounded-lg border border-[#26333F] bg-[#0B1119]/85 px-3 py-2 text-[11px] backdrop-blur-sm text-slate-300">
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <span className="flex items-center gap-1">
-                  <span className="h-2 w-2 rounded-full bg-[#5B8FBF]"></span> Corredor Lisboa-Porto
+                  <span className="h-2 w-2 rounded-full bg-[#5B8FBF]"></span> Corredor EN100 (Luanda–Lobito–Lubango)
                 </span>
                 <span className="flex items-center gap-1">
-                  <span className="h-2 w-2 rounded-full bg-[#E2711D]"></span> Corredor Porto-Madrid
+                  <span className="h-2 w-2 rounded-full bg-[#E2711D]"></span> Corredor EN230 (Luanda–Malanje–Saurimo)
                 </span>
               </div>
             </div>
@@ -479,7 +478,7 @@ export const FleetGpsDashboard: React.FC<FleetGpsDashboardProps> = ({
                 <div className="text-right">
                   <span className="text-xs text-slate-500 font-mono">Odómetro</span>
                   <div className="font-mono text-sm font-bold text-amber-400">
-                    {selectedTelemetry.currentOdometerKm.toLocaleString('pt-PT')} km
+                    {selectedTelemetry.currentOdometerKm.toLocaleString('pt-AO')} km
                   </div>
                 </div>
               </div>
@@ -581,9 +580,9 @@ export const FleetGpsDashboard: React.FC<FleetGpsDashboardProps> = ({
 
               {/* Live Coordinates Pill */}
               <div className="mt-4 rounded-lg border border-[#222731] bg-[#0E1116] px-3 py-2 flex items-center justify-between text-xs font-mono text-slate-300">
-                <span className="text-slate-500">Coordenadas WGS84:</span>
+                <span className="text-slate-500">Coordenadas WGS84 (Angola):</span>
                 <span>
-                  {selectedTelemetry.latitude.toFixed(4)}º N, {Math.abs(selectedTelemetry.longitude).toFixed(4)}º W
+                  {Math.abs(selectedTelemetry.latitude).toFixed(4)}° {selectedTelemetry.latitude >= 0 ? 'N' : 'S'}, {Math.abs(selectedTelemetry.longitude).toFixed(4)}° {selectedTelemetry.longitude >= 0 ? 'E' : 'W'}
                 </span>
               </div>
 

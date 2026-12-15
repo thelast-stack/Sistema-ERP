@@ -340,10 +340,10 @@ const INITIAL_TELEMETRY: Record<string, GpsTelemetryPoint> = {
   'veh-01': {
     vehicleId: 'veh-01',
     timestamp: new Date().toISOString(),
-    latitude: 39.7432,
-    longitude: -8.8078, // Perto de Leiria / A1 Norte
-    speedKmh: 84,
-    headingDeg: 12,
+    latitude: -11.2061,
+    longitude: 13.8437, // Sumbe — Corredor EN100 (Luanda ↔ Lobito)
+    speedKmh: 76,
+    headingDeg: 175,
     ignition: 'ON',
     fuelLevelPercent: 74,
     instantConsumptionL100km: 29.4,
@@ -353,40 +353,40 @@ const INITIAL_TELEMETRY: Record<string, GpsTelemetryPoint> = {
   'veh-02': {
     vehicleId: 'veh-02',
     timestamp: new Date().toISOString(),
-    latitude: 40.965,
-    longitude: -5.664, // Salamanca / A-62 Rumo a Madrid
-    speedKmh: 88,
-    headingDeg: 95,
+    latitude: -9.5402,
+    longitude: 16.3410, // Malanje — Corredor EN230 (Luanda ↔ Saurimo)
+    speedKmh: 78,
+    headingDeg: 92,
     ignition: 'ON',
     fuelLevelPercent: 85,
-    instantConsumptionL100km: 32.8, // Frigo ligado
+    instantConsumptionL100km: 32.8, // Carga Refrigerada
     engineTempC: 91,
     currentOdometerKm: 62400,
   },
   'veh-03': {
     vehicleId: 'veh-03',
     timestamp: new Date().toISOString(),
-    latitude: 38.784,
-    longitude: -9.102, // Parque Logístico Lisboa Norte (Base)
+    latitude: -8.8383,
+    longitude: 13.2344, // Porto de Luanda / Base Logística
     speedKmh: 0,
     headingDeg: 180,
     ignition: 'OFF',
     fuelLevelPercent: 85,
     instantConsumptionL100km: 0.0,
-    engineTempC: 22,
+    engineTempC: 24,
     currentOdometerKm: 285300,
   },
   'veh-04': {
     vehicleId: 'veh-04',
     timestamp: new Date().toISOString(),
-    latitude: 38.721,
-    longitude: -9.145, // Oficina Mecânica / Manutenção
+    latitude: -8.9020,
+    longitude: 13.3740, // Base Oficina Central CMMS Viana (Luanda)
     speedKmh: 0,
     headingDeg: 0,
     ignition: 'OFF',
     fuelLevelPercent: 38,
     instantConsumptionL100km: 0.0,
-    engineTempC: 19,
+    engineTempC: 26,
     currentOdometerKm: 112000,
   },
 };
@@ -1169,6 +1169,15 @@ class NexxusStorage {
 
   /* ---------------- GPS & TELEMETRY ---------------- */
   public async getTelemetry(): Promise<Record<string, GpsTelemetryPoint>> {
+    let migrated = false;
+    Object.keys(this.state.telemetry).forEach((vid) => {
+      const pt = this.state.telemetry[vid];
+      if (pt && pt.latitude > 0 && INITIAL_TELEMETRY[vid]) {
+        this.state.telemetry[vid] = { ...INITIAL_TELEMETRY[vid], timestamp: new Date().toISOString() };
+        migrated = true;
+      }
+    });
+    if (migrated) this.persist();
     return { ...this.state.telemetry };
   }
 
@@ -1397,6 +1406,31 @@ class NexxusStorage {
       });
     });
     batch.commit().catch((err) => console.warn('Cloud reset notice:', err));
+  }
+
+  /**
+   * Limpa os dados fictícios de demonstração para arranque em Modo Produção ("Dia 1"),
+   * permitindo ao comprador começar com uma base limpa e real.
+   */
+  public startCleanProductionBase(options?: { keepFleetAndDrivers?: boolean }) {
+    const keepAssets = Boolean(options?.keepFleetAndDrivers);
+    this.state = {
+      orders: [],
+      invoices: [],
+      vehicles: keepAssets ? [...this.state.vehicles] : [],
+      telemetry: keepAssets ? { ...this.state.telemetry } : {},
+      telemetryAlerts: [],
+      maintenance: [],
+      tires: [],
+      fuelRecords: [],
+      drivers: keepAssets ? [...this.state.drivers] : [],
+      checklists: [],
+      incidents: [],
+      attendance: [],
+      payrolls: [],
+    };
+    this.persist();
+    this.notify('*', { action: 'clean_production_start' });
   }
 }
 

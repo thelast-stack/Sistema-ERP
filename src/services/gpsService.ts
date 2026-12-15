@@ -14,33 +14,27 @@ export interface RouteWaypoint {
   speedLimit: number;
 }
 
-// Realistic Portuguese / Iberian Highway Corridors
-export const CORRIDOR_LISBOA_PORTO: RouteWaypoint[] = [
-  { lat: 38.722, lng: -9.139, name: 'Lisboa - Parque das Nações', speedLimit: 80 },
-  { lat: 38.905, lng: -9.002, name: 'Vila Franca de Xira (A1)', speedLimit: 120 },
-  { lat: 39.062, lng: -8.868, name: 'Azambuja - Hub Logístico', speedLimit: 100 },
-  { lat: 39.236, lng: -8.685, name: 'Santarém Nó A1/A15', speedLimit: 120 },
-  { lat: 39.467, lng: -8.761, name: 'Torres Novas', speedLimit: 120 },
-  { lat: 39.743, lng: -8.807, name: 'Leiria Sul (A1)', speedLimit: 100 },
-  { lat: 39.923, lng: -8.675, name: 'Pombal', speedLimit: 120 },
-  { lat: 40.203, lng: -8.410, name: 'Coimbra Norte', speedLimit: 100 },
-  { lat: 40.640, lng: -8.653, name: 'Aveiro Sul', speedLimit: 120 },
-  { lat: 40.925, lng: -8.552, name: 'Santa Maria da Feira', speedLimit: 100 },
-  { lat: 41.157, lng: -8.629, name: 'Porto - VCI / Freixo', speedLimit: 80 },
-  { lat: 41.235, lng: -8.620, name: 'Maia - Plataforma Logística', speedLimit: 60 },
+// Corredores Rodoviários Pesados de Angola (EN100 Litoral Sul & EN230 Corredor Leste)
+export const CORRIDOR_LUANDA_LOBITO: RouteWaypoint[] = [
+  { lat: -8.8383, lng: 13.2344, name: 'Luanda — Porto & Base Viana', speedLimit: 60 },
+  { lat: -9.6650, lng: 13.2580, name: 'Cabo Ledo (EN100)', speedLimit: 80 },
+  { lat: -10.7280, lng: 13.7590, name: 'Porto Amboim', speedLimit: 80 },
+  { lat: -11.2061, lng: 13.8437, name: 'Sumbe — Terminal EN100', speedLimit: 70 },
+  { lat: -12.3598, lng: 13.5360, name: 'Lobito — Porto Comercial', speedLimit: 60 },
+  { lat: -12.5763, lng: 13.4055, name: 'Benguela — Hub Logístico', speedLimit: 70 },
+  { lat: -12.7761, lng: 15.7392, name: 'Huambo — Planalto Central', speedLimit: 80 },
+  { lat: -14.9172, lng: 13.4925, name: 'Lubango — Terminal Sul', speedLimit: 70 },
 ];
 
-export const CORRIDOR_PORTO_MADRID: RouteWaypoint[] = [
-  { lat: 41.157, lng: -8.629, name: 'Porto (A4)', speedLimit: 90 },
-  { lat: 41.240, lng: -8.115, name: 'Amarante', speedLimit: 100 },
-  { lat: 41.300, lng: -7.744, name: 'Vila Real', speedLimit: 100 },
-  { lat: 41.806, lng: -6.757, name: 'Bragança', speedLimit: 100 },
-  { lat: 41.503, lng: -5.744, name: 'Zamora (A-11)', speedLimit: 120 },
-  { lat: 41.652, lng: -4.724, name: 'Valladolid (A-62)', speedLimit: 120 },
-  { lat: 40.965, lng: -5.664, name: 'Salamanca Nó', speedLimit: 120 },
-  { lat: 40.656, lng: -4.700, name: 'Ávila', speedLimit: 120 },
-  { lat: 40.416, lng: -3.703, name: 'Madrid M-40', speedLimit: 90 },
-  { lat: 40.428, lng: -3.535, name: 'Coslada Centro Logístico', speedLimit: 60 },
+export const CORRIDOR_LUANDA_SAURIMO: RouteWaypoint[] = [
+  { lat: -8.9020, lng: 13.3740, name: 'Base Viana — Luanda (EN230)', speedLimit: 60 },
+  { lat: -9.1100, lng: 13.7020, name: 'Catete / Icolo e Bengo', speedLimit: 80 },
+  { lat: -9.6940, lng: 14.4220, name: 'Dondo — Nó EN230', speedLimit: 80 },
+  { lat: -9.2978, lng: 14.9116, name: 'Ndalatando — Kwanza Norte', speedLimit: 70 },
+  { lat: -9.4270, lng: 15.7410, name: 'Cacuso', speedLimit: 80 },
+  { lat: -9.5402, lng: 16.3410, name: 'Malanje — Hub Leste', speedLimit: 70 },
+  { lat: -9.5170, lng: 17.8230, name: 'Xá-Muteba', speedLimit: 80 },
+  { lat: -9.6608, lng: 20.3916, name: 'Saurimo — Polo Mineiro Lunda Sul', speedLimit: 60 },
 ];
 
 interface VehicleSimState {
@@ -72,14 +66,14 @@ export class GpsService {
   }
 
   private initSimulatedFleet() {
-    // Vehicle 1: Scania on Lisboa -> Porto route
+    // Viatura 1: Scania no Corredor Luanda -> Lobito -> Huambo (EN100)
     this.activeSimulations.set('veh-01', {
       vehicleId: 'veh-01',
       plate: '42-TX-89',
-      route: CORRIDOR_LISBOA_PORTO,
-      currentIndex: 5, // Near Leiria
+      route: CORRIDOR_LUANDA_LOBITO,
+      currentIndex: 3, // Sumbe -> Lobito
       progressBetween: 0.35,
-      speedKmh: 84,
+      speedKmh: 76,
       ignition: 'ON',
       fuelLevelPercent: 74,
       instantConsumptionL100km: 29.4,
@@ -88,14 +82,14 @@ export class GpsService {
       paused: false,
     });
 
-    // Vehicle 2: Volvo on Porto -> Madrid route
+    // Viatura 2: Volvo no Corredor Luanda -> Malanje -> Saurimo (EN230)
     this.activeSimulations.set('veh-02', {
       vehicleId: 'veh-02',
       plate: '78-ZM-12',
-      route: CORRIDOR_PORTO_MADRID,
-      currentIndex: 6, // Near Salamanca
-      progressBetween: 0.6,
-      speedKmh: 88,
+      route: CORRIDOR_LUANDA_SAURIMO,
+      currentIndex: 5, // Malanje -> Saurimo
+      progressBetween: 0.45,
+      speedKmh: 78,
       ignition: 'ON',
       fuelLevelPercent: 85,
       instantConsumptionL100km: 32.8,
@@ -104,11 +98,11 @@ export class GpsService {
       paused: false,
     });
 
-    // Vehicle 3: Mercedes at Depot (Lisboa)
+    // Viatura 3: Mercedes estacionado na Base Logística Viana (Luanda)
     this.activeSimulations.set('veh-03', {
       vehicleId: 'veh-03',
       plate: '19-AB-95',
-      route: [CORRIDOR_LISBOA_PORTO[0]],
+      route: [CORRIDOR_LUANDA_LOBITO[0]],
       currentIndex: 0,
       progressBetween: 0,
       speedKmh: 0,
@@ -117,6 +111,22 @@ export class GpsService {
       instantConsumptionL100km: 0.0,
       engineTempC: 24,
       odometerKm: 285300,
+      paused: true,
+    });
+
+    // Viatura 4: Oficina Central CMMS Viana (Luanda)
+    this.activeSimulations.set('veh-04', {
+      vehicleId: 'veh-04',
+      plate: 'LD-44-89-AX',
+      route: [CORRIDOR_LUANDA_SAURIMO[0]],
+      currentIndex: 0,
+      progressBetween: 0,
+      speedKmh: 0,
+      ignition: 'OFF',
+      fuelLevelPercent: 38,
+      instantConsumptionL100km: 0.0,
+      engineTempC: 26,
+      odometerKm: 112000,
       paused: true,
     });
   }
@@ -186,7 +196,7 @@ export class GpsService {
           severity: 'warning',
           title: 'Excesso de Velocidade',
           message: `${sim.plate} detetado a ${sim.speedKmh} km/h em ${currentWp.name}.`,
-          timestamp: new Date().toLocaleTimeString('pt-PT'),
+          timestamp: new Date().toLocaleTimeString('pt-AO'),
           lat,
           lng,
         });
@@ -253,7 +263,7 @@ export class GpsService {
     const sim = this.activeSimulations.get(vehicleId);
     if (!sim) return;
 
-    const currentWp = sim.route[sim.currentIndex] || CORRIDOR_LISBOA_PORTO[0];
+    const currentWp = sim.route[sim.currentIndex] || CORRIDOR_LUANDA_LOBITO[0];
 
     if (anomalyType === 'overspeed') {
       sim.speedKmh = 104;
@@ -264,7 +274,7 @@ export class GpsService {
         severity: 'critical',
         title: 'Excesso Crítico de Velocidade',
         message: `${sim.plate} registou 104 km/h em descida com carga pesada.`,
-        timestamp: new Date().toLocaleTimeString('pt-PT'),
+        timestamp: new Date().toLocaleTimeString('pt-AO'),
         lat: currentWp.lat,
         lng: currentWp.lng,
       });
@@ -277,7 +287,7 @@ export class GpsService {
         severity: 'warning',
         title: 'Desaceleração Brusca (-0.65g)',
         message: `${sim.plate} realizou travagem de emergência. Sistema ESP atuou.`,
-        timestamp: new Date().toLocaleTimeString('pt-PT'),
+        timestamp: new Date().toLocaleTimeString('pt-AO'),
         lat: currentWp.lat,
         lng: currentWp.lng,
       });
@@ -290,7 +300,7 @@ export class GpsService {
         severity: 'critical',
         title: 'Variação Anómala de Combustível',
         message: `${sim.plate} detetou quebra de 15% no tanque em 2 minutos (possível fuga ou furto).`,
-        timestamp: new Date().toLocaleTimeString('pt-PT'),
+        timestamp: new Date().toLocaleTimeString('pt-AO'),
         lat: currentWp.lat,
         lng: currentWp.lng,
       });

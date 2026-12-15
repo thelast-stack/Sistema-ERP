@@ -41,6 +41,7 @@ import {
   Building2,
 } from 'lucide-react';
 import { isModuleAllowedForUser, isViewAllowedForUser } from '../data/usersData';
+import { companyConfigService, CompanyProfileConfig } from '../services/companyConfigService';
 import { ModuleId, NexxusUser } from '../types';
 
 export type MainViewMode = 'dashboard' | 'workbench' | 'gps' | 'overview' | 'roadmap';
@@ -98,6 +99,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleCollapse,
   isDrawerMode = false,
 }) => {
+  const [companyConfig, setCompanyConfig] = useState<CompanyProfileConfig>(() => companyConfigService.getConfig());
+
+  useEffect(() => {
+    return companyConfigService.subscribe(() => {
+      setCompanyConfig(companyConfigService.getConfig());
+    });
+  }, []);
+
   // Definition of the Functional Areas and their Sub-Areas
   const areaDefinitions: AreaDefinition[] = useMemo(
     () => [
@@ -119,18 +128,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
             targetType: 'view',
             viewMode: 'dashboard',
             isAllowed: (u) => isViewAllowedForUser(u, 'dashboard'),
-          },
-          {
-            id: 'sub_gps_live',
-            name: 'GPS & Telemetria Ao Vivo',
-            shortName: 'GPS Ao Vivo',
-            desc: 'Monitorização em mapa de viaturas por satélite',
-            badge: 'Ao Vivo',
-            badgeColor: 'bg-sky-500/20 text-sky-300 border-sky-500/30',
-            icon: Radio,
-            targetType: 'view',
-            viewMode: 'gps',
-            isAllowed: (u) => isViewAllowedForUser(u, 'gps'),
           },
           {
             id: 'sub_topologia',
@@ -313,58 +310,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         borderColor: 'rgba(6, 182, 212, 0.4)',
         subAreas: [
           {
-            id: 'sub_wms_fundacao',
-            name: 'Fundação WMS Multicategoria',
-            shortName: 'Fundação WMS',
-            desc: 'Catálogo universal, UOM, mapa físico, segregação e LPNs',
-            badge: 'PRO',
-            badgeColor: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30',
-            icon: Boxes,
-            targetType: 'module',
-            moduleId: 'armazem',
-            subTab: 'fundacao',
-            isAllowed: (u) => isModuleAllowedForUser(u, 'armazem'),
-          },
-          {
-            id: 'sub_wms_operacoes_etapa3',
-            name: 'Recepção Cega, Putaway & FEFO',
-            shortName: 'Recepção & Putaway',
-            desc: 'Conferência cega, shelf-life FEFO, putaway Poka-Yoke e reposição',
-            badge: 'E3',
-            badgeColor: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
-            icon: ClipboardList,
-            targetType: 'module',
-            moduleId: 'armazem',
-            subTab: 'operacoes_etapa3',
-            isAllowed: (u) => isModuleAllowedForUser(u, 'armazem'),
-          },
-          {
-            id: 'sub_wms_outbound_etapa4',
-            name: 'Picking, Ondas VOR & Entregas',
-            shortName: 'Picking & Entregas',
-            desc: 'Ondas Cluster/Batch, prioridade VOR, packing, entregas e devoluções',
-            badge: 'E4',
-            badgeColor: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30',
-            icon: Truck,
-            targetType: 'module',
-            moduleId: 'armazem',
-            subTab: 'outbound_etapa4',
-            isAllowed: (u) => isModuleAllowedForUser(u, 'armazem'),
-          },
-          {
-            id: 'sub_wms_analytics_etapa5',
-            name: 'KPIs, Terminal Móvel & Auditoria',
-            shortName: 'KPIs & PDA',
-            desc: 'Painel executivo, terminal PDA scanner, CSV e validação A–J',
-            badge: 'E5',
-            badgeColor: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
-            icon: BarChart3,
-            targetType: 'module',
-            moduleId: 'armazem',
-            subTab: 'analytics_etapa5',
-            isAllowed: (u) => isModuleAllowedForUser(u, 'armazem'),
-          },
-          {
             id: 'sub_wms_catalogo',
             name: 'Catálogo & Stock OEM',
             shortName: 'Catálogo & Stock',
@@ -502,6 +447,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
             targetType: 'module',
             moduleId: 'motoristas',
             subTab: 'SIMULADOR_LGT',
+            isAllowed: (u) => isModuleAllowedForUser(u, 'motoristas'),
+          },
+          {
+            id: 'sub_rh_direcao',
+            name: 'Gabinete do Diretor de RH',
+            shortName: 'Direção de RH',
+            desc: 'KPIs executivos, recrutamento, desempenho e certificações',
+            badge: 'Estratégico',
+            badgeColor: 'bg-purple-500/20 text-purple-300 border-purple-500/30',
+            icon: Sparkles,
+            targetType: 'module',
+            moduleId: 'motoristas',
+            subTab: 'DIRECAO_RH',
             isAllowed: (u) => isModuleAllowedForUser(u, 'motoristas'),
           },
         ],
@@ -681,7 +639,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           return sub.subTab === targetSubTab;
         }
         // Quando nenhum subTab específico foi passado, destaca apenas a aba padrão do módulo
-        if (sub.moduleId === 'armazem') return sub.subTab === 'fundacao';
+        if (sub.moduleId === 'armazem') return sub.subTab === 'catalogo';
         if (sub.moduleId === 'motoristas') return sub.subTab === 'MOTORISTAS_COMPLIANCE';
       }
       return true;
@@ -697,19 +655,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
     >
       {/* Brand Header */}
       <div className="p-4 border-b border-[#1E232B] bg-[#0A0D11]">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="font-mono text-lg font-black tracking-tight text-white">
-              NEXXUS<span className="text-amber-500">·</span>LOGÍSTICA
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            {companyConfig.logoDataUrl && (
+              <img
+                src={companyConfig.logoDataUrl}
+                alt={companyConfig.tradeName}
+                className="h-7 w-7 rounded-md object-contain bg-[#14171E] border border-[#222731] p-0.5 shrink-0"
+              />
+            )}
+            <span className="font-mono text-base font-black tracking-tight text-white truncate">
+              {companyConfig.tradeName || 'NEXXUS·LOGÍSTICA'}
             </span>
-            <span className="rounded bg-[#181C24] px-1.5 py-0.5 text-[9.5px] font-bold text-amber-400 border border-[#2A313E] font-mono">
-              ANGOLA
+            <span
+              className={`rounded px-1.5 py-0.5 text-[9px] font-bold border font-mono shrink-0 ${
+                companyConfig.mode === 'PRODUCTION'
+                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                  : 'bg-[#181C24] text-amber-400 border-[#2A313E]'
+              }`}
+            >
+              {companyConfig.mode === 'PRODUCTION' ? 'PROD' : 'DEMO'}
             </span>
           </div>
-          <div className="flex items-center gap-1.5">
-            <span className="text-[10px] font-mono text-slate-400 bg-[#14171E] px-2 py-0.5 rounded border border-[#222731]">
-              v3.2
-            </span>
+          <div className="flex items-center gap-1.5 shrink-0">
             {onClose ? (
               <button
                 type="button"
@@ -732,8 +700,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             ) : null}
           </div>
         </div>
-        <p className="mt-1 text-[11px] text-slate-400 leading-snug">
-          Gestão de Frotas, Telemetria &amp; Facturação Fiscal AGT
+        <p className="mt-1 text-[11px] text-slate-400 leading-snug truncate">
+          NIF {companyConfig.nif} · {companyConfig.city}, Angola
         </p>
       </div>
 

@@ -21,6 +21,13 @@ import {
   Send,
   Users,
   Hash,
+  Smartphone,
+  ClipboardCheck,
+  Radio,
+  Package,
+  ArrowDownLeft,
+  ArrowUpRight,
+  ClipboardList,
 } from 'lucide-react';
 import {
   TransportOrder,
@@ -347,8 +354,152 @@ export const ShiftActionCenter: React.FC<ShiftActionCenterProps> = ({
       });
     }
 
+    // Filtra alertas para evitar ruído executivo em perfis de terreno (ex: Motorista na estrada)
+    if (currentUser?.role === 'motorista') {
+      return list.filter((item) =>
+        ['checklists-pendentes', 'fadiga-motoristas', 'sinistros-abertos'].includes(item.id)
+      );
+    }
+
     return list;
-  }, [orders, vehicles, drivers, invoices, checklists, incidents, maintenances]);
+  }, [orders, vehicles, drivers, invoices, checklists, incidents, maintenances, currentUser?.role]);
+
+  // Atalhos simplificados de 1 clique para perfis de terreno (Telemóvel / 3G)
+  const fieldProfileQuickDeck = useMemo(() => {
+    if (!currentUser) return null;
+
+    const titleAndDept = `${currentUser.roleTitle || ''} ${currentUser.department || ''}`.toLowerCase();
+    const isWarehouseRole =
+      titleAndDept.includes('armaz') ||
+      titleAndDept.includes('wms') ||
+      currentUser.defaultModule === 'armazem';
+
+    if (currentUser.role === 'motorista') {
+      const activeTrips = orders.filter((o) => o.status === 'em_transito' || o.status === 'em_curso').length;
+      return {
+        label: 'Modo Terreno · Motorista',
+        subtitle: 'Acesso direto de 1 toque para viagem, inspeção e rádio com a base.',
+        cards: [
+          {
+            id: 'drv-trips',
+            title: 'Minhas Viagens & POD',
+            meta: `${activeTrips} em curso`,
+            icon: Smartphone,
+            accent: 'border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20',
+            onClick: () => onNavigateModule('app-motorista'),
+          },
+          {
+            id: 'drv-check',
+            title: 'Checklist Pré-Viagem',
+            meta: 'Inspeção 360°',
+            icon: ClipboardCheck,
+            accent: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20',
+            onClick: () => onNavigateModule('app-motorista'),
+          },
+          {
+            id: 'drv-radio',
+            title: 'Rádio / Reportar Avaria',
+            meta: 'Falar com a Base',
+            icon: Radio,
+            accent: 'border-rose-500/40 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20',
+            onClick: () => {
+              window.dispatchEvent(
+                new CustomEvent('nexxus-open-messenger', { detail: { channel: 'motoristas' } })
+              );
+            },
+          },
+        ],
+      };
+    }
+
+    if (isWarehouseRole) {
+      return {
+        label: 'Modo Terreno · Fiel de Armazém',
+        subtitle: 'Entradas de compras, saídas para a oficina e controlo rápido de stock.',
+        cards: [
+          {
+            id: 'wh-in',
+            title: 'Dar Entrada (Compras)',
+            meta: 'Receção & Fatura',
+            icon: ArrowDownLeft,
+            accent: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20',
+            onClick: () => onNavigateModule('armazem', 'entradas'),
+          },
+          {
+            id: 'wh-out',
+            title: 'Saída para OT CMMS',
+            meta: 'Requisição Oficina',
+            icon: ArrowUpRight,
+            accent: 'border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20',
+            onClick: () => onNavigateModule('armazem', 'saidas'),
+          },
+          {
+            id: 'wh-cat',
+            title: 'Stock & Rupturas',
+            meta: 'Catálogo OEM',
+            icon: Package,
+            accent: 'border-cyan-500/40 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20',
+            onClick: () => onNavigateModule('armazem', 'catalogo'),
+          },
+          {
+            id: 'wh-inv',
+            title: 'Inventário Físico',
+            meta: 'Auditoria Stock',
+            icon: ClipboardList,
+            accent: 'border-purple-500/40 bg-purple-500/10 text-purple-300 hover:bg-purple-500/20',
+            onClick: () => onNavigateModule('armazem', 'inventario'),
+          },
+        ],
+      };
+    }
+
+    if (currentUser.role === 'chefe_oficina') {
+      const openOts = maintenances.filter(
+        (m) => m.status === 'SOLICITADA' || m.status === 'EM_ANDAMENTO'
+      ).length;
+      const vorVehicles = vehicles.filter((v) => v.status === 'manutencao').length;
+      return {
+        label: 'Modo Terreno · Chefe de Oficina',
+        subtitle: 'Atalhos diretos para OTs mecânicas, requisição de peças e camiões VOR.',
+        cards: [
+          {
+            id: 'wk-cmms',
+            title: 'Ordens de Trabalho',
+            meta: `${openOts} ativas`,
+            icon: Wrench,
+            accent: 'border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20',
+            onClick: () => onNavigateModule('manutencao'),
+          },
+          {
+            id: 'wk-parts',
+            title: 'Requisitar Peças',
+            meta: 'Armazém Central',
+            icon: ArrowUpRight,
+            accent: 'border-cyan-500/40 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20',
+            onClick: () => onNavigateModule('armazem', 'saidas'),
+          },
+          {
+            id: 'wk-vor',
+            title: 'Viaturas VOR / Frota',
+            meta: `${vorVehicles} em oficina`,
+            icon: Truck,
+            accent: 'border-rose-500/40 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20',
+            onClick: () => onNavigateModule('frota'),
+          },
+          {
+            id: 'wk-chk',
+            title: 'Checklists & Pneus',
+            meta: 'Inspeção Pátio',
+            icon: ClipboardCheck,
+            accent: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20',
+            onClick: () => onNavigateModule('checklist'),
+          },
+        ],
+      };
+    }
+
+    return null;
+  }, [currentUser, orders, maintenances, vehicles, onNavigateModule]);
 
   const filteredActions = useMemo(() => {
     if (filterPriority === 'TODAS') return actions;
@@ -364,6 +515,52 @@ export const ShiftActionCenter: React.FC<ShiftActionCenterProps> = ({
 
   return (
     <>
+      {/* =========================================================================
+          ATALHOS DE TERRENO (1 CLIQUE) PARA MOTORISTA, OFICINA & ARMAZÉM (MOBILE)
+          ========================================================================= */}
+      {fieldProfileQuickDeck && (
+        <div className="mb-3 rounded-xl border border-[#242D3D] bg-[#101520] p-3.5 shadow-sm">
+          <div className="flex items-center justify-between gap-2 mb-2.5">
+            <div>
+              <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-amber-400">
+                {fieldProfileQuickDeck.label}
+              </span>
+              <p className="text-[11px] text-slate-400">{fieldProfileQuickDeck.subtitle}</p>
+            </div>
+          </div>
+          <div
+            className={`grid gap-2.5 ${
+              fieldProfileQuickDeck.cards.length === 3
+                ? 'grid-cols-1 sm:grid-cols-3'
+                : 'grid-cols-2 lg:grid-cols-4'
+            }`}
+          >
+            {fieldProfileQuickDeck.cards.map((card) => {
+              const CardIcon = card.icon;
+              return (
+                <button
+                  key={card.id}
+                  type="button"
+                  onClick={card.onClick}
+                  className={`flex items-center gap-3 rounded-xl border p-3.5 text-left transition active:scale-[0.98] cursor-pointer ${card.accent}`}
+                >
+                  <div className="h-10 w-10 rounded-lg bg-black/25 flex items-center justify-center shrink-0">
+                    <CardIcon className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-white leading-tight truncate">
+                      {card.title}
+                    </div>
+                    <div className="text-[10.5px] font-mono opacity-85 mt-0.5 truncate">
+                      {card.meta}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
       {/* =========================================================================
           BARRA COMPACTA / RECOLHÍVEL NA TELA PRINCIPAL (ECONOMIA DE ESPAÇO)
           ========================================================================= */}

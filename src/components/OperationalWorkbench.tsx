@@ -103,7 +103,7 @@ export const OperationalWorkbench: React.FC<OperationalWorkbenchProps> = ({
   const [checklists, setChecklists] = useState<PreTripChecklist[]>([]);
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [rhTab, setRhTab] = useState<RHStationTab>('MOTORISTAS_COMPLIANCE');
-  const [armazemTab, setArmazemTab] = useState<ArmazemTab>('fundacao');
+  const [armazemTab, setArmazemTab] = useState<ArmazemTab>('catalogo');
   const [financeTab, setFinanceTab] = useState<'overview' | 'issuer' | 'iva_caixa' | 'tesouraria_7d' | 'dre_fretes' | 'liquidacao_real' | 'contas_pagar' | 'subcontratados_b2b' | 'contingency' | 'saft' | 'preview'>('overview');
   const [combustivelSubView, setCombustivelSubView] = useState<'REGISTOS' | 'ANTI_THEFT' | 'THREE_WAY_MATCH' | 'DESPESAS_CIRCULACAO'>('REGISTOS');
   const [notification, setNotification] = useState<string | null>(null);
@@ -130,6 +130,8 @@ export const OperationalWorkbench: React.FC<OperationalWorkbenchProps> = ({
         setRhTab('FOLHA_SALARIAL');
       } else if (initialSubTab === 'lgt' || initialSubTab === 'SIMULADOR_LGT') {
         setRhTab('SIMULADOR_LGT');
+      } else if (initialSubTab === 'DIRECAO_RH' || initialSubTab === 'direcao_rh') {
+        setRhTab('DIRECAO_RH');
       } else if (initialSubTab === 'iva_caixa') {
         setFinanceTab('iva_caixa');
       } else if (initialSubTab === 'tesouraria') {
@@ -369,10 +371,6 @@ export const OperationalWorkbench: React.FC<OperationalWorkbenchProps> = ({
   // Simplificação: Ficam apenas os Pólos; os módulos/áreas aparecem ao escolher o Pólo.
   // ---------------------------------------------------------------------------
   const ARMAZEM_SUB_SECTIONS: { id: ArmazemTab; shortName: string; icon: React.ComponentType<{ className?: string }> }[] = [
-    { id: 'fundacao', shortName: 'Fundação WMS', icon: Boxes },
-    { id: 'operacoes_etapa3', shortName: 'Recepção & Putaway', icon: ClipboardList },
-    { id: 'outbound_etapa4', shortName: 'Picking & Entregas', icon: Truck },
-    { id: 'analytics_etapa5', shortName: 'KPIs & PDA', icon: BarChart3 },
     { id: 'catalogo', shortName: 'Catálogo & Stock', icon: Package },
     { id: 'entradas', shortName: 'Entradas & Compras', icon: ArrowDownLeft },
     { id: 'saidas', shortName: 'Saídas CMMS', icon: ArrowUpRight },

@@ -450,6 +450,81 @@
         "status": { "type": "string" }
       },
       "required": ["id", "employeeId", "courseTitle", "status"]
+    },
+    "companyConfig": {
+      "title": "Company Fiscal & Brand Configuration",
+      "description": "Buyer company identity, AGT tax registration (NIF), bank IBAN, logo, and Demo vs Production mode",
+      "type": "object",
+      "properties": {
+        "companyName": { "type": "string" },
+        "tradeName": { "type": "string" },
+        "nif": { "type": "string" },
+        "address": { "type": "string" },
+        "city": { "type": "string" },
+        "province": { "type": "string" },
+        "iban": { "type": "string" },
+        "agtSeriesPrefix": { "type": "string" },
+        "mode": { "type": "string", "enum": ["DEMO", "PRODUCTION"] }
+      },
+      "required": ["companyName", "tradeName", "nif", "mode"]
+    },
+    "warehouseItems": {
+      "title": "Warehouse OEM Parts Catalog",
+      "description": "Central warehouse heavy fleet spare parts, PMP unit costs, and stock thresholds",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "sku": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "currentStock": { "type": "number" },
+        "averageUnitCostAoa": { "type": "number" },
+        "status": { "type": "string" }
+      },
+      "required": ["id", "sku", "name", "status"]
+    },
+    "warehouseMovements": {
+      "title": "Warehouse Stock Movements",
+      "description": "Inbound purchases, CMMS work order outbound issues, and physical inventory adjustments",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "movementNumber": { "type": "string" },
+        "type": { "type": "string" },
+        "itemId": { "type": "string" },
+        "quantity": { "type": "number" },
+        "totalCostAoa": { "type": "number" },
+        "timestamp": { "type": "string" }
+      },
+      "required": ["id", "movementNumber", "type", "itemId", "timestamp"]
+    },
+    "systemConfig": {
+      "title": "Global Tariff & Operational Modalities Config",
+      "description": "Pricing matrix per km, fuel surcharges, and fleet safety modalities",
+      "type": "object",
+      "properties": {
+        "lastUpdated": { "type": "string" },
+        "updatedBy": { "type": "string" }
+      }
+    },
+    "agtOfflineQueue": {
+      "title": "AGT Offline Contingency Queue",
+      "description": "Queued AGT fiscal documents awaiting submission when connectivity resumes",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "invoiceId": { "type": "string" },
+        "status": { "type": "string" }
+      },
+      "required": ["id", "invoiceId"]
+    },
+    "systemMetadata": {
+      "title": "System Catalog & Health Audit",
+      "description": "Correlated table metadata and persistence health checks",
+      "type": "object",
+      "properties": {
+        "updatedAt": { "type": "string" }
+      }
     }
   },
   "firestore": {
@@ -580,6 +655,34 @@
     "/hrTrainings/{trainingId}": {
       "schema": "hrTrainings",
       "description": "Employee training and mandatory certification records"
+    },
+    "/companyConfig/{configId}": {
+      "schema": "companyConfig",
+      "description": "Company identity, AGT fiscal details, and Day 1 Production/Demo mode"
+    },
+    "/warehouseItems/{itemId}": {
+      "schema": "warehouseItems",
+      "description": "Central warehouse OEM spare parts catalog"
+    },
+    "/warehouseMovements/{movementId}": {
+      "schema": "warehouseMovements",
+      "description": "Warehouse stock inbound, CMMS outbound, and inventory adjustment logs"
+    },
+    "/system_config/{configId}": {
+      "schema": "systemConfig",
+      "description": "Global pricing matrix and operational fleet safety modalities"
+    },
+    "/agtOfflineQueue/{queueId}": {
+      "schema": "agtOfflineQueue",
+      "description": "AGT contingency queue for offline invoicing"
+    },
+    "/system_health_audit/{auditId}": {
+      "schema": "systemMetadata",
+      "description": "Database persistence health check logs"
+    },
+    "/system_tables_catalog/{tableId}": {
+      "schema": "systemMetadata",
+      "description": "Correlated ERP table registry metadata"
     }
   }
 }

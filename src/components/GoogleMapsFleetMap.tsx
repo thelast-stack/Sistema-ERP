@@ -39,9 +39,10 @@ export const GoogleMapsFleetMap: React.FC<GoogleMapsFleetMapProps> = ({
   const selectedVehicle = vehicles.find((v) => v.id === selectedVehicleId) || vehicles[0];
   const selectedTele = selectedVehicle ? telemetryMap[selectedVehicle.id] : undefined;
 
-  const defaultCenter = selectedTele
-    ? { lat: selectedTele.latitude, lng: selectedTele.longitude }
-    : { lat: 40.5, lng: -6.5 }; // Central Iberia (Portugal / Spain)
+  const defaultCenter =
+    selectedTele && selectedTele.latitude < 0
+      ? { lat: selectedTele.latitude, lng: selectedTele.longitude }
+      : { lat: -11.2027, lng: 15.8739 }; // Centro Geográfico de Angola (Rede Nacional)
 
   if (isSdkMissing || !isOnline || !apiKey) {
     return (
@@ -84,7 +85,7 @@ export const GoogleMapsFleetMap: React.FC<GoogleMapsFleetMapProps> = ({
         <Map
           mapId="DEMO_MAP_ID"
           defaultCenter={defaultCenter}
-          defaultZoom={7}
+          defaultZoom={6}
           gestureHandling="greedy"
           disableRotations={false}
           internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}

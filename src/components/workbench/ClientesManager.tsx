@@ -1128,7 +1128,7 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
                     </p>
                   </div>
                   <div className="text-right text-xs font-mono text-slate-600">
-                    <div>Emissão: {new Date().toLocaleDateString('pt-PT')}</div>
+                    <div>Emissão: {new Date().toLocaleDateString('pt-AO')}</div>
                     <div>Prazo Contratual: {statementClient.paymentTermsDays} dias</div>
                     <div>
                       Limite Crédito:{' '}
