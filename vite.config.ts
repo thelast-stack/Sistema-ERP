@@ -46,9 +46,25 @@ function googleMapsOfflineFallbackPlugin(): Plugin {
   };
 }
 
+function ignoreLocalDataReloadPlugin(): Plugin {
+  return {
+    name: 'ignore-local-data-reload',
+    handleHotUpdate({file}) {
+      const normalized = file.replace(/\\/g, '/');
+      if (
+        normalized.includes('/.data/') ||
+        normalized.endsWith('wms_offline_db.json') ||
+        normalized.endsWith('wms_offline_db.json.tmp')
+      ) {
+        return [];
+      }
+    },
+  };
+}
+
 export default defineConfig(() => {
   return {
-    plugins: [react(), tailwindcss(), googleMapsOfflineFallbackPlugin()],
+    plugins: [react(), tailwindcss(), googleMapsOfflineFallbackPlugin(), ignoreLocalDataReloadPlugin()],
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
@@ -85,8 +101,17 @@ export default defineConfig(() => {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modifyâfile watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',
-      // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
-      watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      // Disable file watching when DISABLE_HMR is true; otherwise ignore local runtime DB files (.data/)
+      watch:
+        process.env.DISABLE_HMR === 'true'
+          ? null
+          : {
+              ignored: [
+                '**/.data/**',
+                '**/wms_offline_db.json*',
+                /(^|[\\/])\.data([\\/]|$)/,
+              ],
+            },
     },
   };
 });
